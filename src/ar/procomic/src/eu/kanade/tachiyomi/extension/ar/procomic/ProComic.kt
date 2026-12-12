@@ -182,8 +182,8 @@ abstract class ProComic :
     private suspend fun <T> fetchFlightAcrossApexes(
         path: String,
         emptyPayloadError: String,
-        parse: (flight: String) -> T?,
         acceptWhen: (T) -> Boolean = { true },
+        parse: (flight: String) -> T?,
     ): T {
         var lastError: IOException? = null
         var firstParsed: T? = null
