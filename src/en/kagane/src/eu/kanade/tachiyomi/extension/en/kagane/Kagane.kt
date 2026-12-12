@@ -42,6 +42,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -102,6 +103,11 @@ abstract class Kagane :
         addInterceptor(::refreshTokenInterceptor)
 
         rateLimit(3)
+    }
+
+    // No forced UA: a stored clearance is bound to the UA that solved it.
+    override fun Headers.Builder.configureHeaders(): Headers.Builder = apply {
+        removeHeader("User-Agent")
     }
 
     private fun failoverHosts(): Set<String> = knownMirrorHosts + "kagane.to"
