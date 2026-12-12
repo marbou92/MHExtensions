@@ -2,78 +2,42 @@ package eu.kanade.tachiyomi.extension.en.mangago
 
 
 import android.content.SharedPreferences
-
 import android.webkit.WebResourceResponse
-
 import androidx.preference.PreferenceScreen
-
 import androidx.preference.SwitchPreferenceCompat
-
 import eu.kanade.tachiyomi.network.GET
-
 import eu.kanade.tachiyomi.network.asObservableSuccess
-
 import eu.kanade.tachiyomi.source.ConfigurableSource
-
 import eu.kanade.tachiyomi.source.model.Filter
-
 import eu.kanade.tachiyomi.source.model.FilterList
-
 import eu.kanade.tachiyomi.source.model.MangasPage
-
 import eu.kanade.tachiyomi.source.model.Page
-
 import eu.kanade.tachiyomi.source.model.SChapter
-
 import eu.kanade.tachiyomi.source.model.SManga
-
 import eu.kanade.tachiyomi.source.online.HttpSource
-
 import eu.kanade.tachiyomi.util.asJsoup
-
 import keiyoushi.annotation.Source
-
 import keiyoushi.cloudflare.CloudflareSolverInterceptor
-
 import keiyoushi.network.rateLimit
-
 import keiyoushi.utils.firstInstanceOrNull
-
 import keiyoushi.utils.getPreferencesLazy
-
 import keiyoushi.utils.runWebView
-
 import kotlinx.coroutines.runBlocking
-
 import kotlinx.serialization.Serializable
-
 import kotlinx.serialization.json.Json
-
 import okhttp3.HttpUrl.Companion.toHttpUrl
-
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
-
 import okhttp3.Request
-
 import okhttp3.Response
-
 import okio.Buffer
-
 import org.jsoup.nodes.Document
-
 import org.jsoup.select.Elements
-
 import rx.Observable
-
 import java.text.SimpleDateFormat
-
 import java.util.Locale
-
 import java.util.concurrent.TimeUnit
-
 import kotlin.time.Duration.Companion.seconds
 
 /**

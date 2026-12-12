@@ -2,120 +2,58 @@ package eu.kanade.tachiyomi.extension.all.mangadot
 
 
 import android.content.SharedPreferences
-
 import android.util.Log
-
 import androidx.preference.EditTextPreference
-
 import androidx.preference.ListPreference
-
 import androidx.preference.MultiSelectListPreference
-
 import androidx.preference.PreferenceScreen
-
 import androidx.preference.SwitchPreferenceCompat
-
 import eu.kanade.tachiyomi.network.GET
-
 import eu.kanade.tachiyomi.network.POST
-
 import eu.kanade.tachiyomi.source.ConfigurableSource
-
 import eu.kanade.tachiyomi.source.model.Filter
-
 import eu.kanade.tachiyomi.source.model.FilterList
-
 import eu.kanade.tachiyomi.source.model.MangasPage
-
 import eu.kanade.tachiyomi.source.model.Page
-
 import eu.kanade.tachiyomi.source.model.SChapter
-
 import eu.kanade.tachiyomi.source.model.SManga
-
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
-
 import keiyoushi.annotation.Source
-
 import keiyoushi.cloudflare.CloudflareSolverInterceptor
-
 import keiyoushi.network.get
-
 import keiyoushi.source.KeiSource
-
 import keiyoushi.utils.firstInstance
-
 import keiyoushi.utils.firstInstanceOrNull
-
 import keiyoushi.utils.getPreferences
-
 import keiyoushi.utils.parseAs
-
 import keiyoushi.utils.toJsonElement
-
 import keiyoushi.utils.toJsonString
-
 import keiyoushi.utils.tryParse
-
 import kotlinx.coroutines.async
-
 import kotlinx.coroutines.coroutineScope
-
 import kotlinx.serialization.Serializable
-
 import kotlinx.serialization.json.JsonArray
-
 import kotlinx.serialization.json.JsonElement
-
 import kotlinx.serialization.json.JsonNull
-
 import kotlinx.serialization.json.JsonObject
-
 import kotlinx.serialization.json.JsonPrimitive
-
 import kotlinx.serialization.json.int
-
 import kotlinx.serialization.json.jsonObject
-
-
 import okhttp3.CacheControl
-
-
 import okhttp3.Call
-
-
 import okhttp3.Callback
-
-
 import okhttp3.FormBody
-
-
 import okhttp3.HttpUrl
-
-
 import okhttp3.HttpUrl.Companion.toHttpUrl
-
-
 import okhttp3.Interceptor
-
 import okhttp3.OkHttpClient
-
-
 import okhttp3.Request
-
-
 import okhttp3.Response
-
 import java.io.IOException
-
 import java.text.SimpleDateFormat
-
 import java.util.Locale
-
 import java.util.TimeZone
-
 import java.util.concurrent.TimeUnit
-
 import kotlin.time.Duration.Companion.hours
 
 /**
