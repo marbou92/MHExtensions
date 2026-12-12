@@ -427,11 +427,12 @@ abstract class MangaBall :
     private suspend fun chapterList(titleId: String): List<SChapter> {
         val fetchedRows = buildList {
             var page = 1
-            while (page <= 10) {
+            // The API WAF-blocks large limits; page at 100 instead.
+            while (page <= 50) {
                 val url = "$apiBase/title/chapter-listing".toHttpUrl().newBuilder()
                     .addQueryParameter("title_id", titleId)
                     .addQueryParameter("page", page.toString())
-                    .addQueryParameter("limit", "2000")
+                    .addQueryParameter("limit", "100")
                     .addQueryParameter("sort_order", "desc")
                     .addQueryParameter("language", "")
                     .addQueryParameter("search", "")
