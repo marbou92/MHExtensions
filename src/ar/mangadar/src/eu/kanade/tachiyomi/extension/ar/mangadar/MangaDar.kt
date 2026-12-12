@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.extension.ar.mangadar
 
-
 import android.content.SharedPreferences
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
