@@ -388,7 +388,7 @@ abstract class MangaGo :
                 var push = function(u) {
                     if (!u) return;
                     if (u.indexOf('data:') === 0) return;
-                    if (u.indexOf('/r/') < 0) return;
+                    if (u.indexOf('/r/') < 0 && u.indexOf('/imgfiles/') < 0) return;
                     // The reader page also pulls favicons and tracking
                     // pixels from the image host (favicon.ico, ywz.ico) and
                     // ad/JS assets under /r/. Those win slots in the
@@ -572,7 +572,7 @@ abstract class MangaGo :
         /** Real page images only. Excludes favicons (.ico), scripts and
          *  other reader assets that share the image host. */
         private val IMAGE_URL_REGEX = Regex(
-            "/r/[^?#]*\\.(?:jpg|jpeg|png|webp|gif|avif|bmp)(?:[?#]|$)",
+            "/(?:r/|imgfiles/)[^?#]*\\.(?:jpg|jpeg|png|webp|gif|avif|bmp)(?:[?#]|$)",
             RegexOption.IGNORE_CASE,
         )
 
