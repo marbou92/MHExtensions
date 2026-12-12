@@ -8,6 +8,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.time.Instant
 
+// Media now serves from the API host; the web host CF-walls Java clients.
+internal fun String.swatMediaUrl(): String =
+    replace("meshmanga.com/v2/media/", "appswat.com/v2/media/")
+
 @Serializable
 class MangaListDto(
     val results: List<MangaDto>,
@@ -25,7 +29,7 @@ class MangaDto(
 ) {
     fun toSManga(): SManga = SManga.create().apply {
         title = this@MangaDto.title
-        thumbnail_url = poster.medium
+        thumbnail_url = poster.medium.swatMediaUrl()
         url = (id ?: serie_id)!!.toString()
     }
 }
@@ -54,7 +58,7 @@ internal class MangaDetailsDto(
 ) {
     fun toSManga(): SManga = SManga.create().apply {
         title = this@MangaDetailsDto.title
-        thumbnail_url = poster.medium
+        thumbnail_url = poster.medium.swatMediaUrl()
         description = story
         genre = genres.joinToString { it.name }
         author = this@MangaDetailsDto.author?.name
