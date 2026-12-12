@@ -183,15 +183,19 @@ abstract class ProComic :
         path: String,
         emptyPayloadError: String,
         parse: (flight: String) -> T?,
+        acceptWhen: (T) -> Boolean = { true },
     ): T {
         var lastError: IOException? = null
+        var firstParsed: T? = null
         for (apex in readerApexes) {
             try {
                 val response = client.newCall(GET("$apex$path", headers)).execute()
                 response.use {
                     if (!it.isSuccessful) throw IOException("HTTP ${it.code} on $path")
-                    parse(RscFlight.extract(it.body.string()))
-                        ?.let { parsed -> return parsed }
+                    parse(RscFlight.extract(it.body.string()))?.let { parsed ->
+                        if (acceptWhen(parsed)) return parsed
+                        if (firstParsed == null) firstParsed = parsed
+                    }
                     lastError = IOException(emptyPayloadError)
                 }
             } catch (e: IOException) {
@@ -211,14 +215,17 @@ abstract class ProComic :
                 val response = client.newCall(request).execute()
                 response.use {
                     if (!it.isSuccessful) throw IOException("HTTP ${it.code} on $path (flight form)")
-                    parse(it.body.string())
-                        ?.let { parsed -> return parsed }
+                    parse(it.body.string())?.let { parsed ->
+                        if (acceptWhen(parsed)) return parsed
+                        if (firstParsed == null) firstParsed = parsed
+                    }
                     lastError = IOException(emptyPayloadError)
                 }
             } catch (e: IOException) {
                 lastError = e
             }
         }
+        firstParsed?.let { return it }
         throw lastError ?: IOException("ProComic: reader unreachable for $path")
     }
 
@@ -696,6 +703,9 @@ abstract class ProComic :
         path = "/ar/series/$mangaUrl",
         emptyPayloadError = "ProComic: the series page carried no payload on either apex",
         parse = ::parseSeriesFlight,
+        // The .net flight carries the series but no chapter rows; the
+        // .pro flight carries both. Keep going until rows show up.
+        acceptWhen = { it.recentChapters.isNotEmpty() },
     )
 
     internal fun parseSeriesFlight(flight: String): SeriesPageData? {
@@ -890,7 +900,10 @@ abstract class ProComic :
 
             val response = client.newCall(request).execute()
             response.use {
-                if (!it.isSuccessful) throw IOException("HTTP ${it.code} on chapters API")
+                if (!it.isSuccessful) {
+                    if (entries.isNotEmpty()) return entries
+                    throw IOException("HTTP ${it.code} on chapters API")
+                }
                 val data = json.decodeFromString(ApiChaptersResponseDto.serializer(), it.body.string())
                 entries += data.chapters.map { row ->
                     TocChapterDto(
