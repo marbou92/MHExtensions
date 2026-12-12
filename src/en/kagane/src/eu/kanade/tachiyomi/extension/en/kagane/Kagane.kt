@@ -96,7 +96,7 @@ abstract class Kagane :
     override fun OkHttpClient.Builder.configureClient() = apply {
         addInterceptor(::mirrorFailoverInterceptor)
 
-        addInterceptor(CloudflareSolverInterceptor(knownMirrorHosts + "kagane.to"))
+        addInterceptor(LazyCfSolverInterceptor(knownMirrorHosts + "kagane.to"))
 
         addInterceptor(::originSanitizerInterceptor)
         addInterceptor(::refreshTokenInterceptor)
@@ -949,5 +949,36 @@ abstract class Kagane :
         }
 
         return FilterList(filters)
+    }
+}
+
+private class LazyCfSolverInterceptor(
+    private val hosts: Set<String>,
+) : Interceptor {
+    // Loads only on a real challenge; plain requests stay WebView-free.
+    private val solver: Interceptor by lazy { CloudflareSolverInterceptor(hosts) }
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (request.url.host !in hosts) return chain.proceed(request)
+        val response = chain.proceed(request)
+        if (!isChallenge(response)) return response
+        response.close()
+        return solver.intercept(chain)
+    }
+
+    private fun isChallenge(response: Response): Boolean {
+        if (response.code != 403 && response.code != 503) return false
+        if (response.header("cf-mitigated") == "challenge") return true
+        val contentType = response.header("Content-Type").orEmpty()
+        if (contentType.isNotEmpty() && !contentType.contains("text/html", ignoreCase = true)) return false
+        return runCatching {
+            val body = response.peekBody(64 * 1024).string()
+            CHALLENGE_MARKERS.any { body.contains(it, ignoreCase = true) }
+        }.getOrDefault(false)
+    }
+
+    private companion object {
+        val CHALLENGE_MARKERS = listOf("Just a moment", "challenges.cloudflare.com", "cf_chl_opt")
     }
 }
