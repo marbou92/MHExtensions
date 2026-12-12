@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.extension.all.mangadot
 
-
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.preference.EditTextPreference

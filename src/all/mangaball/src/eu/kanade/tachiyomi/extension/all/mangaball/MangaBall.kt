@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.extension.all.mangaball
 
-
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter

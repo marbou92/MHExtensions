@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.extension.en.toonz
 
-
 import android.content.SharedPreferences
 import android.webkit.WebResourceResponse
 import androidx.preference.ListPreference
