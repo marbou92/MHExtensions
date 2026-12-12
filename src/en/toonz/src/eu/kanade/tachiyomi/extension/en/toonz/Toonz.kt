@@ -23,7 +23,6 @@ import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -436,7 +435,6 @@ abstract class Toonz :
         val pageOrigin = response.request.url.let { "${it.scheme}://${it.host}" }
         return (1..last).mapIndexed { index, _ -> Page(index, imageUrl = "$pageOrigin${pageUrl(index + 1)}") }
     }
-
 
     override fun imageUrlParse(response: Response): String = throw UnsupportedOperationException()
 
