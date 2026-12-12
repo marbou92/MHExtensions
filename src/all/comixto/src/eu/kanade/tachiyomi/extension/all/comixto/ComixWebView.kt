@@ -56,7 +56,7 @@ internal object ComixWebView {
         require(paths.isNotEmpty()) { "ComixWebView.apiGet needs at least one path" }
 
         // 1. A live page through the FULL source client. Delivery vehicle
-        // for the comix.to origin and the main-bundle URL.
+        // for the site origin and the main-bundle URL.
         val document = client.newCall(GET(baseUrl)).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("Comix WebView bridge could not load the site (HTTP ${response.code})")

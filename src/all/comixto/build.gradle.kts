@@ -12,11 +12,13 @@ keiyoushi {
 
     source {
         lang = "all"
-        baseUrl = "https://comix.to"
+        baseUrl = "https://comix.li"
     }
 
     deeplink {
-        host("comix.to")
+        host("comix.li")
+        host("comix.st")
+        host("comix.ws")
         path("/title/..*")
     }
 }

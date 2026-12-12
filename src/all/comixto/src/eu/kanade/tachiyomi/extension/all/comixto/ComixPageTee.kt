@@ -99,8 +99,10 @@ internal object ComixPageTee {
                         (
                             requestUrl.toHttpUrlOrNull()?.let { http ->
                                 http.isHttps && (
-                                    http.host == "comix.to" ||
-                                        http.host.endsWith(".comix.to") ||
+                                    http.host == "comix.li" ||
+                                        http.host.endsWith(".comix.li") ||
+                                        http.host == "comix.st" ||
+                                        http.host.endsWith(".comix.st") ||
                                         http.host == "comix.ws" ||
                                         http.host.endsWith(".comix.ws") ||
                                         http.host == "challenges.cloudflare.com" ||

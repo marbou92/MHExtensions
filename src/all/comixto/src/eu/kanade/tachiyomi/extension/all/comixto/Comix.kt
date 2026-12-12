@@ -54,9 +54,9 @@ abstract class Comix :
         .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
         .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         .apply {
-            addInterceptor(CloudflareSolverInterceptor(setOf("comix.to")))
+            addInterceptor(CloudflareSolverInterceptor(setOf("comix.li", "comix.st", "comix.ws")))
 
-            CloudflareBypass(setOf("comix.to")).install(this)
+            CloudflareBypass(setOf("comix.li", "comix.st", "comix.ws")).install(this)
         }
         .addInterceptor(::retryInterceptor)
         .addInterceptor(::signRequestInterceptor)
