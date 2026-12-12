@@ -31,8 +31,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import java.io.IOException
+import okhttp3.Interceptorimport okhttp3.OkHttpClient
+import okhttp3.Responseimport java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -85,7 +85,7 @@ abstract class MangaDar :
         // populations (region/POP dependent. The device-side "chapter
         // listing fails while the browser works" class). Solve challenges
         // in-app the same way ProComic does instead of failing the call.
-        addInterceptor(CloudflareSolverInterceptor(setOf(apiBase.toHttpUrl().host)))
+        addInterceptor(LazyCfSolverInterceptor(setOf(apiBase.toHttpUrl().host)))
         // The SPA runs crawler telemetry (/api/track/*, CrawlerFailureBeacon);
         // keep the request pace civil like the site's own traffic.
         rateLimit(3)
@@ -861,5 +861,36 @@ abstract class MangaDar :
         const val PREF_BLOCKED_GENRES = "pref_blocked_genres"
         const val PREF_SCORE_POSITION = "pref_score_position"
         const val PREF_DEDUPLICATE_CHAPTERS = "pref_deduplicate_chapters"
+    }
+}
+
+private class LazyCfSolverInterceptor(
+    private val hosts: Set<String>,
+) : Interceptor {
+    // Loads only on a real challenge; plain requests stay WebView-free.
+    private val solver: Interceptor by lazy { CloudflareSolverInterceptor(hosts) }
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (request.url.host !in hosts) return chain.proceed(request)
+        val response = chain.proceed(request)
+        if (!isChallenge(response)) return response
+        response.close()
+        return solver.intercept(chain)
+    }
+
+    private fun isChallenge(response: Response): Boolean {
+        if (response.code != 403 && response.code != 503) return false
+        if (response.header("cf-mitigated") == "challenge") return true
+        val contentType = response.header("Content-Type").orEmpty()
+        if (contentType.isNotEmpty() && !contentType.contains("text/html", ignoreCase = true)) return false
+        return runCatching {
+            val body = response.peekBody(64 * 1024).string()
+            CHALLENGE_MARKERS.any { body.contains(it, ignoreCase = true) }
+        }.getOrDefault(false)
+    }
+
+    private companion object {
+        val CHALLENGE_MARKERS = listOf("Just a moment", "challenges.cloudflare.com", "cf_chl_opt")
     }
 }

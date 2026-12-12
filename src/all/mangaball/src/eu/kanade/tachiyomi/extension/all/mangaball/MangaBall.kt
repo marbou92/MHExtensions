@@ -18,8 +18,8 @@ import keiyoushi.utils.parseAs
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import okhttp3.Response
+import okhttp3.Interceptorimport okhttp3.OkHttpClient
+import okhttp3.Responseimport okhttp3.Response
 import java.io.IOException
 import java.text.ParseException
 import java.text.SimpleDateFormat
@@ -59,7 +59,7 @@ abstract class MangaBall :
         // Insurance: Cloudflare still fronts both hosts (a per-endpoint WAF
         // rule used to challenge /tag/search and friends; the solver heals
         // any challenge that appears without a manual WebView visit).
-        addInterceptor(CloudflareSolverInterceptor(setOf(domain, "api.mangaball.com")))
+        addInterceptor(LazyCfSolverInterceptor(setOf(domain, "api.mangaball.com")))
 
         // KeiSource stamps "Origin" on everything; browsers never send it on
         // document GETs. Drop it there (same reason as Kagane's sanitizer).
@@ -859,5 +859,36 @@ abstract class MangaBall :
         private const val PREF_SHOW_ALT_NAMES = "pref_show_alt_names"
         private const val PREF_SHOW_EXTRA_INFO = "pref_show_extra_info"
         private const val PREF_SHOW_TAGS_IN_GENRE = "pref_show_tags_in_genre"
+    }
+}
+
+private class LazyCfSolverInterceptor(
+    private val hosts: Set<String>,
+) : Interceptor {
+    // Loads only on a real challenge; plain requests stay WebView-free.
+    private val solver: Interceptor by lazy { CloudflareSolverInterceptor(hosts) }
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (request.url.host !in hosts) return chain.proceed(request)
+        val response = chain.proceed(request)
+        if (!isChallenge(response)) return response
+        response.close()
+        return solver.intercept(chain)
+    }
+
+    private fun isChallenge(response: Response): Boolean {
+        if (response.code != 403 && response.code != 503) return false
+        if (response.header("cf-mitigated") == "challenge") return true
+        val contentType = response.header("Content-Type").orEmpty()
+        if (contentType.isNotEmpty() && !contentType.contains("text/html", ignoreCase = true)) return false
+        return runCatching {
+            val body = response.peekBody(64 * 1024).string()
+            CHALLENGE_MARKERS.any { body.contains(it, ignoreCase = true) }
+        }.getOrDefault(false)
+    }
+
+    private companion object {
+        val CHALLENGE_MARKERS = listOf("Just a moment", "challenges.cloudflare.com", "cf_chl_opt")
     }
 }
