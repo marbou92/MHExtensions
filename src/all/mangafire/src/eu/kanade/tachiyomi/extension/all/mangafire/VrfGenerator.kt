@@ -245,6 +245,20 @@ internal object VrfGenerator {
      * did not sign.
      */
     private fun evaluate(script: String): String? {
+        val raw = evaluateRaw(script) ?: return null
+        parseVrfResult(raw)?.let { return it }
+        if (!raw.contains("\"pending\"")) return null
+        // The current signer resolves asynchronously and stashes the
+        // outcome on window.__mfLast; poll for it briefly.
+        repeat(40) {
+            Thread.sleep(150L)
+            val polled = evaluateRaw("window.__mfLast") ?: return@repeat
+            parseVrfResult(polled)?.let { return it }
+        }
+        return null
+    }
+
+    private fun evaluateRaw(script: String): String? {
         val latch = CountDownLatch(1)
         val result = AtomicReference<String?>(null)
 
@@ -257,7 +271,7 @@ internal object VrfGenerator {
                 }
                 wv.evaluateJavascript(script) { value ->
                     try {
-                        parseVrfResult(value)?.let(result::set)
+                        result.set(value)
                     } finally {
                         latch.countDown()
                     }
