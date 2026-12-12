@@ -358,7 +358,8 @@ abstract class MangaGo :
 
     override fun pageListParse(response: Response): List<Page> {
         val chapterUrl = response.request.url.toString()
-        val pages = runWebViewPages(chapterUrl)
+        val (harvested, expected) = runWebViewPages(chapterUrl)
+        val pages = fillImgfilesSequence(harvested, expected)
         if (pages.isEmpty()) {
             throw Exception(
                 "MangaGo reader did not render any pages. " +
@@ -368,18 +369,47 @@ abstract class MangaGo :
         return pages.mapIndexed { index, imageUrl -> Page(index, imageUrl = imageUrl) }
     }
 
-    /** The reader is one page per URL: {chapterBase}/pg-{N}/.
-     * Older chapter urls may already carry a /pg-N/ segment. */
-    private fun buildPageUrl(chapterUrl: String, page: Int): String? {
-        val base = if (chapterUrl.contains("/pg-")) {
-            chapterUrl.substringBefore("/pg-")
-        } else {
-            chapterUrl.trimEnd('/')
+    // Slider chapters render later pages onto canvas; only the first
+    // <img> ever reaches the collector. Their files are a numbered
+    // sequence under /imgfiles/, so probe-fill the rest directly.
+    private fun fillImgfilesSequence(urls: List<String>, expected: Int): List<String> {
+        val first = urls.firstOrNull { it.contains("/imgfiles/") } ?: return urls
+        if (expected <= urls.size) return urls
+        val ext = first.substringAfterLast('.', "")
+        if (ext.isBlank() || ext.length > 5) return urls
+        val dir = first.substringBeforeLast('/')
+        val filled = urls.toMutableList()
+        for (i in 2..expected) {
+            val candidate = dir + "/" + i.toString().padStart(3, '0') + "." + ext
+            if (candidate in filled) continue
+            val ok = runCatching {
+                client.newCall(Request.Builder().url(candidate).head().build()).execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+            if (!ok) break
+            filled.add(candidate)
         }
-        return "$base/pg-$page/".takeIf { it.toHttpUrlOrNull() != null }
+        return filled
     }
 
-    private fun runWebViewPages(chapterUrl: String): List<String> {
+    /** The reader is one page per URL: {chapterBase}/pg-{N}/ for new
+     * chapters, {chapterBase}/{N}/ for slider chapters. Older chapter
+     * urls may already carry a page segment. */
+    private fun buildPageUrl(chapterUrl: String, page: Int): String? {
+        val slider = !chapterUrl.contains("/pg-")
+        val base = if (slider) {
+            chapterUrl.trimEnd('/')
+        } else {
+            chapterUrl.substringBefore("/pg-")
+        }
+        val suffix = when {
+            slider && page == 1 -> "/"
+            slider -> "/$page/"
+            else -> "/pg-$page/"
+        }
+        return "$base$suffix".takeIf { it.toHttpUrlOrNull() != null }
+    }
+
+    private fun runWebViewPages(chapterUrl: String): Pair<List<String>, Int> {
         val emptyResponse = WebResourceResponse("text/plain", "utf-8", Buffer().inputStream())
 
         val collector = """
@@ -409,7 +439,7 @@ abstract class MangaGo :
                     push(nodes[i].getAttribute('src'));
                     push(nodes[i].getAttribute('data-src'));
                 }
-                var m = /\/pg-(\d+)/.exec(location.pathname);
+                var m = /\/(?:pg-)?(\d+)\/?$/.exec(location.pathname);
                 return JSON.stringify({
                     urls: found,
                     expected: (typeof total_pages === 'number' ? total_pages : 0),
@@ -430,7 +460,7 @@ abstract class MangaGo :
 
         return runCatching {
             runBlocking {
-                runWebView<List<String>>(timeout = 300.seconds) {
+                runWebView<Pair<List<String>, Int>>(timeout = 300.seconds) {
                     blockImages = true
 
                     interceptRequest { request ->
@@ -474,17 +504,27 @@ abstract class MangaGo :
                                     synchronized(collected) { data.urls.forEach { collected.add(it) } }
                                     if (data.expected > 0) expectedPages = data.expected
 
+                                    // Slider chapters: the collector only ever
+                                    // sees the first <img>; the sequence fill
+                                    // in pageListParse completes the rest.
+                                    if (!chapterUrl.contains("/pg-") &&
+                                        synchronized(collected) { collected.any { it.contains("/imgfiles/") } }
+                                    ) {
+                                        resolve(synchronized(collected) { collected.toList() to expectedPages })
+                                        return@runCatching
+                                    }
+
                                     val size = synchronized(collected) { collected.size }
                                     val grew = size > lastSize
                                     lastSize = size
 
                                     if (expectedPages > 0 && size >= expectedPages) {
-                                        resolve(synchronized(collected) { collected.toList() })
+                                        resolve(synchronized(collected) { collected.toList() to expectedPages })
                                         return@runCatching
                                     }
                                     if (expectedPages <= 0 && size > 0) {
                                         // Legacy all-pages slider (no total_pages global).
-                                        resolve(synchronized(collected) { collected.toList() })
+                                        resolve(synchronized(collected) { collected.toList() to expectedPages })
                                         return@runCatching
                                     }
 
@@ -519,7 +559,7 @@ abstract class MangaGo :
                     loadUrl(chapterUrl)
                 }
             }
-        }.getOrElse { emptyList() }
+        }.getOrElse { synchronized(collected) { collected.toList() } to expectedPages }
     }
 
     override fun imageUrlParse(response: Response): String = throw UnsupportedOperationException()
