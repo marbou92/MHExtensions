@@ -12,7 +12,7 @@ keiyoushi {
 
     source {
         lang = "en"
-        baseUrl = "https://kagane.si"
+        baseUrl = "https://kagane.moe"
     }
 
     deeplink {

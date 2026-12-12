@@ -61,9 +61,8 @@ abstract class Kagane :
     private val prefs = getPreferences()
 
     private val staticMirrors = listOf(
-        "https://kagane.si",
-        "https://kagane.cx",
         "https://kagane.moe",
+        "https://kagane.cx",
         "https://kagane.net",
     )
 
