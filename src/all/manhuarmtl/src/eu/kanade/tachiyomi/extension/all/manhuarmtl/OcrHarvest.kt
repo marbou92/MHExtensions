@@ -180,6 +180,75 @@ internal object OcrHarvest {
         }
     }
 
+    fun captureCanvases(chapterUrl: String, userAgent: String): Map<String, java.io.File> {
+        if (!inFlight.compareAndSet(false, true)) return emptyMap()
+        return try {
+            runBlocking { captureSuspend(chapterUrl, userAgent) }
+        } catch (t: Throwable) {
+            OcrDiagnostics.record("canvas capture: failed (${t.classSimpleName()})")
+            emptyMap()
+        } finally {
+            inFlight.set(false)
+        }
+    }
+
+    private suspend fun captureSuspend(chapterUrl: String, ua: String): Map<String, java.io.File> {
+        val out = mutableMapOf<String, java.io.File>()
+        val dir = java.io.File(applicationContext.cacheDir, "mrm-canvas").apply { mkdirs() }
+        val startAt = System.currentTimeMillis()
+        var canvasTotal = 0
+        var captureIndex = -1
+        var captureBusy = false
+        return runWebView(timeout = 120.seconds) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            userAgent = ua
+            poll(POLL_MS.milliseconds) {
+                val elapsed = System.currentTimeMillis() - startAt
+                if (captureIndex < 0) {
+                    evaluateJs("(function(){var c=[...document.querySelectorAll('canvas.wp-manga-chapter-img')];window.scrollTo(0,document.body.scrollHeight);return c.length+'|'+c.filter(x=>x.getAttribute('data-mrm-state')==='done').length;})()") { raw ->
+                        val parts = decodeEval(raw).orEmpty().split('|')
+                        canvasTotal = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                        val done = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                        if (canvasTotal > 0 && done >= canvasTotal) {
+                            captureIndex = 0
+                        } else if (elapsed > 90_000) {
+                            resolve(out.toMap())
+                        }
+                    }
+                    return@poll
+                }
+                if (captureBusy) return@poll
+                if (captureIndex >= canvasTotal) {
+                    resolve(out.toMap())
+                    return@poll
+                }
+                captureBusy = true
+                val index = captureIndex
+                evaluateJs("(function(){var c=document.querySelectorAll('canvas.wp-manga-chapter-img')[" + index + "];if(!c)return '';var src=new URL(c.getAttribute('data-src')||'',location.href).href;try{return src+'|'+c.toDataURL('image/jpeg',0.88);}catch(e){return '';}})()") { raw ->
+                    captureBusy = false
+                    captureIndex++
+                    val decoded = decodeEval(raw).orEmpty()
+                    val src = decoded.substringBefore('|')
+                    val dataUrl = decoded.substringAfter('|', "")
+                    val b64 = dataUrl.substringAfter(",", "")
+                    if (src.isNotBlank() && b64.isNotBlank()) {
+                        runCatching {
+                            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                            val f = java.io.File(dir, "canvas-" + index + ".jpg")
+                            f.writeBytes(bytes)
+                            out[src] = f
+                        }
+                    }
+                    if (captureIndex >= canvasTotal || System.currentTimeMillis() - startAt > 110_000) {
+                        resolve(out.toMap())
+                    }
+                }
+            }
+            loadUrl(chapterUrl)
+        }
+    }
+
     private suspend fun harvestSuspend(chapterUrl: String, ua: String): HarvestResult? {
         val chapterHost = chapterUrl.toHttpUrlOrNull()?.host.orEmpty()
         var sawChallenge = false
@@ -985,6 +1054,30 @@ internal object OcrHarvest {
                   if (f) pages.push(f);
                 } catch (e) {}
               }
+              try {
+                var cvs = Array.prototype.slice.call(doc.querySelectorAll('canvas.wp-manga-chapter-img'));
+                imgsTotal += cvs.length;
+                for (var ci = 0; ci < cvs.length; ci++) {
+                  try {
+                    var cv = cvs[ci];
+                    var cr = cv.getBoundingClientRect();
+                    var nw2 = parseInt(cv.getAttribute('data-nat-w') || cv.width || 0, 10) || 0;
+                    var nh2 = parseInt(cv.getAttribute('data-nat-h') || cv.height || 0, 10) || 0;
+                    if (cr.width < 60 || cr.height < 120 || !nw2 || !nh2) continue;
+                    if (cv.getAttribute('data-mrm-state') === 'done') imgsLoaded++;
+                    var dsrc = cv.getAttribute('data-src') || '';
+                    if (!dsrc) continue;
+                    var src2 = new URL(dsrc, doc.baseURI || location.href).href;
+                    var aEl = cr.width / cr.height, aNat = nw2 / nh2;
+                    var vx2 = cr.left, vy2 = cr.top, vw2 = cr.width, vh2 = cr.height;
+                    if (aEl > 0 && aNat > 0 && Math.abs(aEl - aNat) / aNat > 0.02) {
+                      if (aEl > aNat) { vh2 = cr.width / aNat; vy2 = cr.top + (cr.height - vh2) / 2; }
+                      else { vw2 = cr.height * aNat; vx2 = cr.left + (cr.width - vw2) / 2; }
+                    }
+                    pages.push({ l: vx2, t: vy2, r: vx2 + vw2, b: vy2 + vh2, w: vw2, h: vh2, src: src2 });
+                  } catch (e) {}
+                }
+              } catch (e) {}
               if (!pages.length) return;
               framesTotal += pages.length;
               // Counts frames carrying a canvas/svg overlay element.

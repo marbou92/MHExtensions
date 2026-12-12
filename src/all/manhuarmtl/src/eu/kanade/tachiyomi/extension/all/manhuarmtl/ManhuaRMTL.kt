@@ -197,6 +197,10 @@ abstract class ManhuaRMTL :
      */
     private val pendingChapterHtml = ConcurrentHashMap<String, String>()
 
+    // Canvas-rendered chapter pages captured by the harvest WebView,
+    // keyed by absolute .dat URL; served back by the image interceptor.
+    private val capturedCanvasFiles = ConcurrentHashMap<String, java.io.File>()
+
     /**
      * Persistent mirror of the OCR boxes, keyed by full page image URL.
      * Mihon restores re-opened chapters from its database WITHOUT calling
@@ -244,7 +248,7 @@ abstract class ManhuaRMTL :
 
     private suspend fun browseArchive(sort: String, page: Int): MangasPage {
         val document = client.get(archiveUrl(sort, page)).asJsoup()
-        val mangas = document.select("li.mrm-r-item").mapNotNull(::mrmCardToSManga)
+        val mangas = document.select("li.mrm-ac, li.mrm-r-item").mapNotNull(::mrmCardToSManga)
         return MangasPage(mangas, hasNextPageSelector(document))
     }
 
@@ -252,14 +256,15 @@ abstract class ManhuaRMTL :
 
     /** Custom MRM card layout. Used by archives AND the search page. */
     private fun mrmCardToSManga(element: Element): SManga? {
-        val link = element.selectFirst("a.mrm-r-item__link") ?: return null
+        val link = element.selectFirst("a.mrm-ac__cover, a.mrm-r-item__link") ?: return null
         val href = link.attr("abs:href").takeIf(String::isNotBlank) ?: return null
         val path = runCatching { href.toHttpUrl().encodedPath }.getOrNull() ?: return null
 
         return SManga.create().apply {
             url = path
-            title = link.attr("title").ifBlank { link.ownText() }
-            thumbnail_url = element.selectFirst("span.mrm-r-item__art img")?.let { imageFromElement(it) }
+            title = element.selectFirst("h3 a")?.attr("title")?.takeIf { it.isNotBlank() }
+                ?: link.attr("title").ifBlank { link.ownText() }
+            thumbnail_url = element.selectFirst("span.mrm-r-item__art img, img.mrm-ac__img")?.let { imageFromElement(it) }
             memo = mangaMemo(path, emptyList())
         }
     }
@@ -726,7 +731,7 @@ abstract class ManhuaRMTL :
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val pages = super.getPageList(chapter)
+        var pages = super.getPageList(chapter)
 
         // Drain THIS chapter's HTML only. Never borrow another chapter's
         // (that borrowing was the wrong-credentials bug).
@@ -821,6 +826,23 @@ abstract class ManhuaRMTL :
             // Drop boxes of chapters nobody has touched in a while. Bounds the
             // map without ever erasing in-flight chapters.
             pruneOcrMemory()
+        }
+
+        if (pages.isEmpty() && !html.isNullOrBlank() && chapterUrl != null) {
+            val canvases = html.asJsoup(chapterUrl).select("canvas.wp-manga-chapter-img")
+            if (canvases.isNotEmpty()) {
+                val base = chapterUrl.toHttpUrlOrNull()
+                val urls = canvases.mapNotNull { cv ->
+                    val src = cv.attr("data-src").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    base?.resolve(src)?.toString() ?: src
+                }
+                if (urls.any { it !in capturedCanvasFiles }) {
+                    runCatching {
+                        capturedCanvasFiles.putAll(OcrHarvest.captureCanvases(chapterUrl, headers["User-Agent"] ?: ""))
+                    }.onFailure { OcrDiagnostics.record("canvas: capture failed (${it.javaClass.simpleName})") }
+                }
+                pages = urls.mapIndexed { index, abs -> Page(index = index, imageUrl = abs) }
+            }
         }
 
         val epoch = overlayEpoch()
@@ -1966,7 +1988,13 @@ abstract class ManhuaRMTL :
      */
     private fun ocrImageInterceptor(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val response = chain.proceed(request)
+        val captured = capturedCanvasFiles[request.url.newBuilder().fragment(null).build().toString()]
+        val response = if (captured != null && captured.exists()) {
+            Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                .body(captured.readBytes().toResponseBody("image/jpeg".toMediaType())).build()
+        } else {
+            chain.proceed(request)
+        }
 
         val mode = chapterTextMode()
         if (mode == MODE_RAW) return response
