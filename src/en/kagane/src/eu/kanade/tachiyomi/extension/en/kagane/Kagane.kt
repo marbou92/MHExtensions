@@ -107,7 +107,7 @@ abstract class Kagane :
 
     // No forced UA: a stored clearance is bound to the UA that solved it.
     override fun Headers.Builder.configureHeaders(): Headers.Builder = apply {
-        removeHeader("User-Agent")
+        removeAll("User-Agent")
     }
 
     private fun failoverHosts(): Set<String> = knownMirrorHosts + "kagane.to"
