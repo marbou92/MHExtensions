@@ -24,7 +24,6 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import keiyoushi.annotation.Source
 import keiyoushi.cloudflare.CloudflareSolverDiagnostics
-import keiyoushi.cloudflare.CloudflareSolverInterceptor
 import keiyoushi.network.get
 import keiyoushi.utils.applicationContext
 import keiyoushi.utils.asJsoup
@@ -80,7 +79,7 @@ abstract class ManhuaRMTL :
      * "I have to open the WebView every ~30 minutes". A challenged gate here
      * simply yields "no OCR for this chapter". A patient in-line retry plus
      * the background self-heal (scheduleOcrHeal) take it from there; the main
-     * client keeps its full solver.
+     * client surfaces challenges to the app WebView flow instead.
      */
     private val auxClient: OkHttpClient by lazy {
         network.client.newBuilder()
@@ -94,8 +93,6 @@ abstract class ManhuaRMTL :
     }
 
     override fun OkHttpClient.Builder.configureClient() = apply {
-        interceptors().removeAll { it.javaClass.simpleName.contains("Cloudflare", ignoreCase = true) }
-        //
         // OriginSanitizer strips the "Origin:
         // <baseUrl>" header KeiSource stamps onto every request. Real
         // browsers never send Origin on document navigations or <img>
@@ -104,8 +101,6 @@ abstract class ManhuaRMTL :
         connectTimeout(15, TimeUnit.SECONDS)
         readTimeout(30, TimeUnit.SECONDS)
         writeTimeout(15, TimeUnit.SECONDS)
-
-        addInterceptor(CloudflareSolverInterceptor(setOf(baseUrl.toHttpUrl().host)))
 
         addInterceptor(::originSanitizerInterceptor)
 
