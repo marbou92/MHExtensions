@@ -836,7 +836,7 @@ abstract class ManhuaRMTL :
                     val src = cv.attr("data-src").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                     base?.resolve(src)?.toString() ?: src
                 }
-                if (urls.any { it !in capturedCanvasFiles }) {
+                if (urls.any { !capturedCanvasFiles.containsKey(it) }) {
                     runCatching {
                         capturedCanvasFiles.putAll(OcrHarvest.captureCanvases(chapterUrl, headers["User-Agent"] ?: ""))
                     }.onFailure { OcrDiagnostics.record("canvas: capture failed (${it.javaClass.simpleName})") }
