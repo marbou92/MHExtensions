@@ -53,7 +53,7 @@ abstract class MangaSwat :
         rateLimit(1)
     }
 
-    private val apiUrl get() = "$baseUrl/v2/api/v2"
+    private val apiUrl get() = "https://appswat.com/v2/api/v2"
 
     private fun String.getMangaId(): String = this.removePrefix("/chapters/").substringBefore("/")
 
