@@ -1,42 +1,82 @@
 package eu.kanade.tachiyomi.extension.ar.mangadar
 
+
 import android.content.SharedPreferences
+
 import androidx.preference.EditTextPreference
+
 import androidx.preference.ListPreference
+
 import androidx.preference.PreferenceScreen
+
 import androidx.preference.SwitchPreferenceCompat
+
 import eu.kanade.tachiyomi.network.GET
+
 import eu.kanade.tachiyomi.source.ConfigurableSource
+
 import eu.kanade.tachiyomi.source.model.FilterList
+
 import eu.kanade.tachiyomi.source.model.MangasPage
+
 import eu.kanade.tachiyomi.source.model.Page
+
 import eu.kanade.tachiyomi.source.model.SChapter
+
 import eu.kanade.tachiyomi.source.model.SManga
+
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
+
 import keiyoushi.annotation.Source
+
 import keiyoushi.cloudflare.CloudflareSolverInterceptor
+
 import keiyoushi.network.rateLimit
+
 import keiyoushi.source.KeiSource
+
 import keiyoushi.utils.firstInstanceOrNull
+
 import keiyoushi.utils.getPreferences
+
 import keiyoushi.utils.parseAs
+
 import keiyoushi.utils.toJsonElement
+
 import keiyoushi.utils.tryParse
+
 import kotlinx.coroutines.async
+
 import kotlinx.coroutines.coroutineScope
+
 import kotlinx.serialization.json.JsonArray
+
 import kotlinx.serialization.json.JsonElement
+
 import kotlinx.serialization.json.JsonNull
+
 import kotlinx.serialization.json.JsonPrimitive
+
 import kotlinx.serialization.json.buildJsonObject
+
 import okhttp3.HttpUrl
+
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.Interceptorimport okhttp3.OkHttpClient
-import okhttp3.Responseimport java.io.IOException
+
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+
+import okhttp3.Response
+import java.io.IOException
+
 import java.text.SimpleDateFormat
+
 import java.util.Locale
+
 import java.util.TimeZone
+
 import java.util.concurrent.TimeUnit
+
 import kotlin.math.roundToInt
 
 /**
