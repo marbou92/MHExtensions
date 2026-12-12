@@ -107,8 +107,11 @@ abstract class Swarm :
             }
         }
 
-        val url = "$webApi/comic/search".toHttpUrl().newBuilder().apply {
-            addQueryParameter("title", query)
+        // The search endpoint returns nothing for a blank title; the
+        // filtered endpoint is the filter-only browse path.
+        val endpoint = if (query.isBlank()) "$webApi/manga/filtered" else "$webApi/comic/search"
+        val url = endpoint.toHttpUrl().newBuilder().apply {
+            if (query.isNotBlank()) addQueryParameter("title", query)
             addQueryParameter("limit", "50")
             addQueryParameter("offset", ((page - 1) * 50).toString())
             val nsfw = preferences.showNsfw()
