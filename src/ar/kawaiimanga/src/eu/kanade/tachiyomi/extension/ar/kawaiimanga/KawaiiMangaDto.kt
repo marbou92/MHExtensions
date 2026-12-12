@@ -140,4 +140,12 @@ class SeriesDetailsDto(
 @Serializable
 class PagesDto(
     val pages: List<String> = emptyList(),
+    val box: PagesBoxDto? = null,
+)
+
+@Serializable
+class PagesBoxDto(
+    val v: Int? = null,
+    val i: String,
+    val d: String,
 )

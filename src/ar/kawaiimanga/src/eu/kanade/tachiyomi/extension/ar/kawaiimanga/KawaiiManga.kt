@@ -166,7 +166,9 @@ abstract class KawaiiManga :
      * dropped and the call retried ONCE with a fresh JWT (the token lives
      * 30 minutes; a session parked on the library page outlives it).
      */
-    private fun apiCall(url: HttpUrl): Response {
+    private fun apiCall(url: HttpUrl): Response = apiCallWithToken(url).first
+
+    private fun apiCallWithToken(url: HttpUrl): Pair<Response, String> {
         val template = Request.Builder()
             .url(url)
             .header("x-app-key", APP_KEY)
@@ -174,16 +176,18 @@ abstract class KawaiiManga :
             .header("Referer", "$displayBase/")
             .build()
 
+        val firstToken = bearerToken()
         val first = client.newCall(
-            template.newBuilder().header("x-app-token", bearerToken()).build(),
+            template.newBuilder().header("x-app-token", firstToken).build(),
         ).execute()
-        if (first.code != 401) return first
+        if (first.code != 401) return first to firstToken
         first.close()
         Log.i(TAG, "visitor token rejected (401); refreshing once")
         invalidateToken()
+        val retryToken = bearerToken()
         return client.newCall(
-            template.newBuilder().header("x-app-token", bearerToken()).build(),
-        ).execute()
+            template.newBuilder().header("x-app-token", retryToken).build(),
+        ).execute() to retryToken
     }
 
     /** A bare client for the token endpoint only (no app-token needed). */
@@ -340,16 +344,34 @@ abstract class KawaiiManga :
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val ref = ChapterRef.fromJson(chapter.url)
-        apiCall(ownUrl("pages", mapOf("chapterId" to ref.c))).use { response ->
+        val (response, token) = apiCallWithToken(ownUrl("pages", mapOf("chapterId" to ref.c)))
+        response.use {
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} while loading chapter pages")
             val data = response.parseAs<PagesDto>()
-            return data.pages
+            val urls = data.box?.let { decryptPages(it, token) } ?: data.pages
+            return urls
                 .filter(String::isNotBlank)
                 .mapIndexed { index, imageUrl ->
                     Page(index = index, url = getChapterUrl(chapter), imageUrl = imageUrl)
                 }
                 .ifEmpty { throw IOException("No pages found for this chapter") }
         }
+    }
+
+    // Reader-chunk seed. Key is SHA-256 of "<seed>|<visitor token last 24 chars>".
+    private val pagesKeySeed = "1153b3c53436" + "8ded1f8386fe" + "03beaa5ebb16" + "6a15f4275e25"
+
+    private fun decryptPages(box: PagesBoxDto, token: String): List<String> {
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$pagesKeySeed|${token.takeLast(24)}".toByteArray(Charsets.UTF_8))
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.DECRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(key, "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, java.util.Base64.getDecoder().decode(box.i)),
+        )
+        val plain = cipher.doFinal(java.util.Base64.getDecoder().decode(box.d))
+        return plain.decodeToString().parseAs<PagesDto>().pages
     }
 
     // ======================== MangaDot description =======================
