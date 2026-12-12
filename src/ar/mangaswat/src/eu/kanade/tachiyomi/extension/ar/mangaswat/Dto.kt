@@ -9,8 +9,7 @@ import kotlinx.serialization.json.put
 import kotlin.time.Instant
 
 // Media now serves from the API host; the web host CF-walls Java clients.
-internal fun String.swatMediaUrl(): String =
-    replace("meshmanga.com/v2/media/", "appswat.com/v2/media/")
+internal fun String.swatMediaUrl(): String = replace("meshmanga.com/v2/media/", "appswat.com/v2/media/")
 
 @Serializable
 class MangaListDto(
