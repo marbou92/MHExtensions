@@ -49,7 +49,9 @@ abstract class Toonz :
         .rateLimit(3)
         .build()
 
+    // No forced UA: a stored clearance is bound to the UA that solved it.
     override fun headersBuilder() = super.headersBuilder()
+        .removeAll("User-Agent")
         .set("Referer", "$baseUrl/")
 
     /** Series page path of the entry currently being processed, used to

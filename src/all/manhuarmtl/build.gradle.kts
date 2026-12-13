@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "ManhuaRMTL"
-    versionCode = 64
+    versionCode = 65
     contentWarning = ContentWarning.NSFW
     libVersion = "1.6"
     theme = "madara"

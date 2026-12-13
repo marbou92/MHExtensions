@@ -122,7 +122,10 @@ abstract class ManhuaRMTL :
      * fetch without these read as a script making CORS calls to document
      * URLs: a strong bot signal that kept the site challenge-prone.
      */
-    override fun Headers.Builder.configureHeaders(): Headers.Builder = this
+    // No forced UA: a stored clearance is bound to the UA that solved it.
+    override fun Headers.Builder.configureHeaders(): Headers.Builder = apply {
+        removeAll("User-Agent")
+    }
         .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/png,*/*;q=0.8")
         .set("Accept-Language", "en-US,en;q=0.9")
         .set("Sec-Fetch-Dest", "document")
