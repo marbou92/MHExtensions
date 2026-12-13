@@ -457,6 +457,7 @@ abstract class MangaGo :
         val idlePolls = HashMap<Int, Int>()
         val navigated = HashSet<String>()
         var lastSize = 0
+        var stallPolls = 0
         var inFlight = false
 
         return runCatching {
@@ -527,6 +528,18 @@ abstract class MangaGo :
                                         // Legacy all-pages slider (no total_pages global).
                                         resolve(synchronized(collected) { collected.toList() to expectedPages })
                                         return@runCatching
+                                    }
+                                    // No images and no page count after a
+                                    // minute: the reader never rendered
+                                    // (challenge or dead page). Bail out
+                                    // instead of polling to the timeout.
+                                    if (size == 0 && expectedPages <= 0) {
+                                        if (++stallPolls >= 60) {
+                                            resolve(synchronized(collected) { collected.toList() to expectedPages })
+                                            return@runCatching
+                                        }
+                                    } else {
+                                        stallPolls = 0
                                     }
 
                                     // sequential walker: a page counts as done
