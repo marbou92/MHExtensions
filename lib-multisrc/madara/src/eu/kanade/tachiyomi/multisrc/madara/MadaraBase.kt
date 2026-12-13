@@ -497,6 +497,14 @@ abstract class MadaraBase : KeiSource() {
         ?: selectFirst("a[data-post]")?.attr("data-post")?.takeIf(String::isNotBlank)
         ?: selectFirst("link[rel=shortlink]")?.attr("href")?.takeIf { it.contains("?p=") }
             ?.substringAfter("?p=")?.substringBefore('&')?.takeIf(String::isNotBlank)
+        ?: selectFirst("script#wp-manga-js-extra")?.data()
+            ?.substringAfter("var manga =", "")
+            ?.substringBeforeLast(';')
+            ?.takeIf(String::isNotBlank)
+            ?.runCatching { parseAs<JsonObject>() }
+            ?.getOrNull()
+            ?.get("manga_id")?.jsonPrimitive?.contentOrNull
+            ?.takeIf(String::isNotBlank)
 
     protected open val completedStatus = arrayOf(
         "completed", "completo", "completado", "concluído", "concluido", "finalizado",
