@@ -96,7 +96,6 @@ abstract class Kagane :
     override fun OkHttpClient.Builder.configureClient() = apply {
         addInterceptor(::mirrorFailoverInterceptor)
 
-
         addInterceptor(::originSanitizerInterceptor)
         addInterceptor(::refreshTokenInterceptor)
 
@@ -955,4 +954,3 @@ abstract class Kagane :
         return FilterList(filters)
     }
 }
-
