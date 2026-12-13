@@ -321,7 +321,12 @@ internal object VrfGenerator {
         }.getOrNull()
     }
 
-    private fun assetHtml(): String = applicationContext.assets.open("mfvrf.html").bufferedReader().use { it.readText() }
+    private fun assetHtml(): String {
+        // The bundle ships inside the extension APK/JAR; the host app AssetManager cannot see it, so load it from the classpath.
+        val stream = VrfGenerator::class.java.classLoader?.getResourceAsStream("assets/mfvrf.html")
+            ?: applicationContext.assets.open("mfvrf.html")
+        return stream.bufferedReader().use { it.readText() }
+    }
 
     /** Same ordering rule the site's interceptor applies to its own input. */
     private fun canonicalKey(path: String, params: Map<String, Param>): String {
