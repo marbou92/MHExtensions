@@ -38,6 +38,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -91,6 +92,7 @@ abstract class ManhuaRMTL :
         // browsers never send Origin on document navigations or <img>
         // loads, and that inconsistent Origin is exactly the kind of header
         // Cloudflare's bot scoring flags.
+        protocols(listOf(Protocol.HTTP_1_1))
         connectTimeout(15, TimeUnit.SECONDS)
         readTimeout(30, TimeUnit.SECONDS)
         writeTimeout(15, TimeUnit.SECONDS)
