@@ -458,6 +458,7 @@ abstract class MangaGo :
         val navigated = HashSet<String>()
         var lastSize = 0
         var stallPolls = 0
+        var stuckPolls = 0
         var inFlight = false
 
         return runCatching {
@@ -495,7 +496,15 @@ abstract class MangaGo :
                     }
 
                     poll(1.seconds) {
-                        if (inFlight) return@poll
+                        if (inFlight) {
+                            // Eval callback never came back (busy challenge
+                            // page). Bail instead of wedging to the timeout.
+                            if (++stuckPolls >= 60) {
+                                resolve(synchronized(collected) { collected.toList() to expectedPages })
+                            }
+                            return@poll
+                        }
+                        stuckPolls = 0
                         inFlight = true
                         evaluateJs(collector) { value ->
                             try {
