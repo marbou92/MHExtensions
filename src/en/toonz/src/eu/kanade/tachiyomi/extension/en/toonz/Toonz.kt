@@ -16,7 +16,6 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
-import keiyoushi.cloudflare.CloudflareSolverInterceptor
 import keiyoushi.network.rateLimit
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
@@ -48,7 +47,6 @@ abstract class Toonz :
     override val client: OkHttpClient = network.client.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
-        .addInterceptor(LazyCfSolverInterceptor(setOf("toonz.to", "toonx.to")))
         .rateLimit(3)
         .build()
 
@@ -592,33 +590,3 @@ internal class SortSelect(state: Int = 0) :
         }
 }
 
-private class LazyCfSolverInterceptor(
-    private val hosts: Set<String>,
-) : Interceptor {
-    // Loads only on a real challenge; plain requests stay WebView-free.
-    private val solver: Interceptor by lazy { CloudflareSolverInterceptor(hosts) }
-
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val request = chain.request()
-        if (request.url.host !in hosts) return chain.proceed(request)
-        val response = chain.proceed(request)
-        if (!isChallenge(response)) return response
-        response.close()
-        return solver.intercept(chain)
-    }
-
-    private fun isChallenge(response: Response): Boolean {
-        if (response.code != 403 && response.code != 503) return false
-        if (response.header("cf-mitigated") == "challenge") return true
-        val contentType = response.header("Content-Type").orEmpty()
-        if (contentType.isNotEmpty() && !contentType.contains("text/html", ignoreCase = true)) return false
-        return runCatching {
-            val body = response.peekBody(64 * 1024).string()
-            CHALLENGE_MARKERS.any { body.contains(it, ignoreCase = true) }
-        }.getOrDefault(false)
-    }
-
-    private companion object {
-        val CHALLENGE_MARKERS = listOf("Just a moment", "challenges.cloudflare.com", "cf_chl_opt")
-    }
-}
