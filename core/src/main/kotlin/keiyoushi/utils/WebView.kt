@@ -24,7 +24,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
 import keiyoushi.webview.internal.WebViewGlueBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -548,7 +547,14 @@ private class LoggingWebChromeClient : WebChromeClient() {
  * extension's own synthetic taps are unaffected — [WebViewScope.dispatchTap]
  * calls [WebView.dispatchTouchEvent] directly, bypassing parent dispatch.
  */
-private class IsolatingContainer(context: Context) : FrameLayout(context) {
+private class IsolatingContainer(context: Context) : ViewGroup(context) {
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            child.layout(l + paddingLeft, t + paddingTop, l + paddingLeft + child.layoutParams.width, t + paddingTop + child.layoutParams.height)
+        }
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = true
     override fun onTouchEvent(ev: MotionEvent?): Boolean = true
     override fun requestChildFocus(child: View?, focused: View?) {}
