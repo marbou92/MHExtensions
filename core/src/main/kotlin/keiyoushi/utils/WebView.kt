@@ -633,39 +633,51 @@ private fun findForegroundActivityReflective(): Activity? = runCatching {
  * usable activity was found (the WebView then stays unattached — the old
  * behavior — and only the DOM-level VISIBILITY_PATCH_JS applies).
  */
-private fun attachOffscreen(webView: WebView): AutoCloseable? = runCatching {
-    val activity = findForegroundActivity() ?: return null
-    val decor = activity.window?.decorView as? ViewGroup ?: return null
-    val metrics = Resources.getSystem().displayMetrics
+private fun attachOffscreen(webView: WebView): AutoCloseable? {
+    return try {
+        val activity = findForegroundActivity() ?: return null
+        val decor = activity.window?.decorView as? ViewGroup ?: return null
+        val metrics = Resources.getSystem().displayMetrics
 
-    webView.isFocusable = true
-    webView.isFocusableInTouchMode = true
-    webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
 
-    val container = IsolatingContainer(webView.context).apply {
-        isFocusable = false
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        val container = IsolatingContainer(webView.context).apply {
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        container.addView(
+            webView,
+            ViewGroup.LayoutParams(metrics.widthPixels, metrics.heightPixels),
+        )
+        decor.addView(
+            container,
+            0,
+            ViewGroup.LayoutParams(metrics.widthPixels, metrics.heightPixels),
+        )
+
+        // Request focus immediately AND once attached/laid out — the first
+        // request on a just-added view can be dropped before the first
+        // traversal delivers it to the window.
+        webView.requestFocus()
+        webView.post(
+            object : Runnable {
+                override fun run() {
+                    if (webView.isAttachedToWindow) webView.requestFocus()
+                }
+            },
+        )
+
+        object : AutoCloseable {
+            override fun close() {
+                runCatching { decor.removeView(container) }
+            }
+        }
+    } catch (t: Throwable) {
+        null
     }
-    container.addView(
-        webView,
-        ViewGroup.LayoutParams(metrics.widthPixels, metrics.heightPixels),
-    )
-    decor.addView(
-        container,
-        0,
-        ViewGroup.LayoutParams(metrics.widthPixels, metrics.heightPixels),
-    )
-
-    // Request focus immediately AND once attached/laid out — the first
-    // request on a just-added view can be dropped before the first
-    // traversal delivers it to the window.
-    webView.requestFocus()
-    webView.post {
-        if (webView.isAttachedToWindow) webView.requestFocus()
-    }
-
-    AutoCloseable { runCatching { decor.removeView(container) } }
-}.getOrNull()
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 private fun setupWebView(webView: WebView) {
