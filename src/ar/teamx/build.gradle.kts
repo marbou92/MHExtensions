@@ -6,13 +6,13 @@ plugins {
 
 keiyoushi {
     name = "Team X"
-    versionCode = 3
+    versionCode = 37
     contentWarning = ContentWarning.SAFE
 
     source {
         lang = "ar"
         baseUrl {
-            custom("https://olympustaff.com")
+            custom("https://fareeqx.com")
         }
     }
 

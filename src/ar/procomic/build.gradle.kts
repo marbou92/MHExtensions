@@ -6,23 +6,24 @@ plugins {
 
 keiyoushi {
     name = "ProComic"
-    versionCode = 58
+    versionCode = 59
     contentWarning = ContentWarning.MIXED
 
     source {
+        baseUrl = "https://procomic.pro"
         lang = "ar"
-        baseUrl = "https://procomic.net"
+        id = 6818345659309721544
+        versionId = 2
     }
 
     deeplink {
-        host("procomic.net")
-        host("www.procomic.net")
-        // Keep the .pro hosts: older library entries carry them.
         host("procomic.pro")
-        host("www.procomic.pro")
-        path("/ar/..*")
+        host("procomic.net")
+        path("/..*-..*")
     }
 }
 
 dependencies {
+    implementation(project(":lib:cronet"))
+    implementation(project(":lib:imagedecoder"))
 }

@@ -6,17 +6,12 @@ plugins {
 
 keiyoushi {
     name = "MangaTaro"
-    versionCode = 9
+    versionCode = 0
     contentWarning = ContentWarning.MIXED
+    theme = "mangataro"
 
     source {
         lang = "en"
         baseUrl = "https://mangataro.org"
-    }
-
-    deeplink {
-        host("mangataro.org")
-        path("/manga/..*")
-        path("/read/..*")
     }
 }

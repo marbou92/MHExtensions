@@ -4,35 +4,19 @@ plugins {
     alias(kei.plugins.extension)
 }
 
-// One source per content language. Language switching happens in Mihon's own
-// UI (Browse → Languages → pick a language → MangaFire), exactly like the
-// MangaDot extension does for mangadot.net. The site's editions:
-// en, fr, es, es-la (Latin America), pt, pt-br, ja.
-val languages = listOf(
-    "en",
-    "fr",
-    "es",
-    "es-la",
-    "pt",
-    "pt-br",
-    "ja",
-)
-
 keiyoushi {
     name = "MangaFire"
-    versionCode = 8
+    versionCode = 44
     contentWarning = ContentWarning.MIXED
 
-    languages.forEach { langCode ->
+    listOf("en", "es", "es-419", "fr", "ja", "pt", "pt-BR").forEach {
         source {
-            lang = langCode
+            lang = it
             baseUrl = "https://mangafire.to"
         }
     }
 
     deeplink {
-        host("mangafire.to")
         path("/title/..*")
-        path("/read/..*")
     }
 }

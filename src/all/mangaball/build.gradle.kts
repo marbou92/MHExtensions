@@ -4,30 +4,26 @@ plugins {
     alias(kei.plugins.extension)
 }
 
-val languages = listOf(
-    "en", "es", "pt-BR", "fr", "de", "it", "ru", "tr", "ar",
-    "id", "th", "vi", "hi", "tl", "ko", "zh", "pl",
-    "nl", "uk",
-)
-
 keiyoushi {
     name = "MangaBall"
-    versionCode = 14
+    versionCode = 15
     contentWarning = ContentWarning.MIXED
 
-    languages.forEach { langCode ->
+    listOf(
+        "ar", "bg", "bn", "ca", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "he", "hi", "hu",
+        "id", "it", "is", "ja", "ko", "kn", "ml", "ms", "ne", "nl", "no", "pl", "pt-BR", "ro", "ru", "sk",
+        "sl", "sq", "sr", "sv", "ta", "th", "tr", "uk", "vi", "zh",
+    ).forEach {
         source {
-            lang = langCode
-            // The old mangaball.net is gone (301 → .com). The id is derived
-            // from name/lang/versionId. NOT baseUrl.
-            baseUrl = "https://mangaball.com"
+            lang = it
+            baseUrl = "https://mangaball.net"
         }
     }
 
     deeplink {
         host("mangaball.com")
         host("mangaball.net")
-        path("/manga/..*")
         path("/title-detail/..*")
+        path("/chapter-detail/..*")
     }
 }

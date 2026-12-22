@@ -1,66 +1,63 @@
 package eu.kanade.tachiyomi.extension.ar.procomic
 
 import eu.kanade.tachiyomi.source.model.Filter
-import eu.kanade.tachiyomi.source.model.FilterList
+import java.time.Year
 
-class SortFilter :
-    Filter.Select<String>(
-        "الترتيب",
-        SORT_ENTRIES.map { it.first }.toTypedArray(),
-    ) {
-    /** The API value for the currently selected entry ("latest" default). */
-    val selected: String
-        get() = SORT_ENTRIES[state].second
+abstract class SelectFilter<T>(
+    name: String,
+    private val options: List<Pair<String, T>>,
+) : Filter.Select<String>(name, options.map { it.first }.toTypedArray()) {
+    val selected get() = options[state].second
 }
-
-private val SORT_ENTRIES = listOf(
-    "الأحدث" to "latest",
-    "الأكثر شعبية" to "popular",
-    "الأعلى تقييماً" to "rating",
-    "الرائج الآن" to "trending",
-    "الأكثر مشاهدة" to "views",
-    "الأفضل" to "top",
-    "النقاط" to "score",
-    "الجديد" to "newest",
-    "أبجدياً" to "title",
-)
 
 class TypeFilter :
-    Filter.Select<String>(
+    SelectFilter<String?>(
         "النوع",
-        TYPE_ENTRIES.map { it.first }.toTypedArray(),
-    ) {
-    /** The API value for the currently selected entry ("" = any). */
-    val selected: String
-        get() = TYPE_ENTRIES[state].second
+        listOf(
+            "الكل" to null,
+            "مانجا" to "manga",
+            "مانها (صينية)" to "manhua",
+            "مانهوا (كورية)" to "manhwa",
+        ),
+    )
+
+class StatusFilter :
+    SelectFilter<String?>(
+        "الحالة",
+        listOf(
+            "الكل" to null,
+            "مستمر" to "مستمر",
+            "مكتمل" to "مكتمل",
+            "متوقف" to "متوقف",
+            "متوقف من الراو" to "متوقف من الراو",
+        ),
+    )
+
+class YearFilter :
+    SelectFilter<String?>(
+        "السنة",
+        listOf("الكل" to null) + (Year.now().value downTo 1970).map { "$it" to "$it" },
+    )
+
+class SortFilter :
+    SelectFilter<String>(
+        "الترتيب",
+        listOf(
+            "الأكثر شهرة" to "popular",
+            "أحدث السلاسل" to "latest",
+            "أحدث الفصول" to "latest_chapter",
+            "الشعبية الإجمالية" to "total_popularity",
+            "الأقدم" to "oldest",
+            "أبجدي (أ-ي)" to "az",
+            "أبجدي (ي-أ)" to "za",
+        ),
+    )
+
+class GenreFilter(genres: List<GenreDto>) : Filter.Group<GenreOption>("التصنيفات", genres.map(::GenreOption)) {
+    val included get() = state.filter { it.isIncluded() }.map { it.value }
+    val excluded get() = state.filter { it.isExcluded() }.map { it.value }
 }
 
-private val TYPE_ENTRIES = listOf(
-    "الكل" to "",
-    "مانجا" to "manga",
-    "مانهوا" to "manhwa",
-    "مانهوا صينية" to "manhua",
-)
-
-class GenreFilter(genres: List<String>?) :
-    Filter.Group<GenreFilter.Entry>(
-        "التصنيفات",
-        (genres ?: emptyList()).map { Entry(it) },
-    ) {
-    class Entry(name: String) : Filter.CheckBox(name)
-
-    /** The checked genre names (comma-joined by the caller). */
-    val included: List<String>
-        get() = state.filter { it.state }.map { it.name }
+class GenreOption(genre: GenreDto) : Filter.TriState(genre.arabic ?: genre.en) {
+    val value = genre.en
 }
-
-class YearFilter : Filter.Text("السنة")
-
-/** The browse filter list; the genre entries come from the cached filter
- * data (empty group until the first successful fetch). */
-internal fun getFilterListInternal(genres: List<String>?): FilterList = FilterList(
-    SortFilter(),
-    TypeFilter(),
-    GenreFilter(genres),
-    YearFilter(),
-)

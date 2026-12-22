@@ -1,11 +1,16 @@
 package eu.kanade.tachiyomi.extension.ar.mangatek
 
 import android.util.Base64
+import keiyoushi.utils.aesDecrypt
+import keiyoushi.utils.aesGcm
 import keiyoushi.utils.decodeHex
 import keiyoushi.utils.readUShortBigEndian
+import keiyoushi.utils.sha256
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
+// The site reader's overlay unlock (proof, esid, pow, overlay key unwrap); its WASM module is
+// plain SHA-256 over these inputs and AES-GCM is done in JS.
 object OverlayCrypto {
 
     private const val KEY = "ff453871399fe268588a0936b45376022d85ed0fd1292001d5102f6a30291dc1"

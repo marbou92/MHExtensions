@@ -3,11 +3,7 @@ package eu.kanade.tachiyomi.extension.ar.mangatek
 import android.util.Base64
 import app.cash.quickjs.QuickJs
 import keiyoushi.utils.parseAs
-
-// MHExtensions port note: the upstream file imports keiyoushi.utils.sha256.
-// that helper does not exist in this fork's core. The module-local
-// MangaTekCrypto.kt (same package) provides ByteArray.sha256(), which is what
-// the WASM hash check below uses; the import was therefore dropped here.
+import keiyoushi.utils.sha256
 
 // Reads the reader's two rotating seeds (proof salt, reader seed N0) out of the obfuscated
 // /_astro/ChapterImageViewer.<hash>.js. The bundle keeps its strings in one string array, rotated
@@ -17,6 +13,7 @@ import keiyoushi.utils.parseAs
 // The WASM module is a concatenation too; its hash checks the decoding and that the algorithm
 // the port implements is still the one the bundle uses.
 object BundleSeeds {
+
     class Seeds(val proofSalt: String, val readerSeed: String)
 
     fun extract(js: String): Seeds = Bundle(js).seeds()
@@ -71,7 +68,7 @@ object BundleSeeds {
             val script = sites.joinToString(",", prefix = "$prelude JSON.stringify([", postfix = "])") {
                 "(() => { try { return String(${it.expression}) } catch (e) { return null } })()"
             }
-            val result = evaluateScript(script)
+            val result = QuickJs.create().use { it.evaluate(script) } as? String
                 ?: error("Reader script strings did not evaluate")
             val values = result.parseAs<List<String?>>().zip(sites)
                 .mapNotNull { (value, site) -> value?.let { site.position to it } }
@@ -183,46 +180,6 @@ object BundleSeeds {
             .minByOrNull { it.last - it.first } ?: js.indices
 
         private fun depth(position: Int): Int = blocks.count { position > it.first && position < it.last }
-    }
-
-    /**
-     * Runs the reader script and returns its JSON result.
-     *
-     * QuickJS is the fast path: Android ships it in the host app. Desktop
-     * hosts do not ship it, so GraalJS is used instead when the host has it.
-     * GraalJS is reached reflectively because the extension cannot compile
-     * against a dependency the Android host does not have.
-     */
-    private fun evaluateScript(script: String): String? {
-        var failure: Throwable? = null
-        try {
-            evaluateWithQuickJs(script)?.let { return it }
-        } catch (t: Throwable) {
-            failure = t
-        }
-        try {
-            evaluateWithGraalJs(script)?.let { return it }
-        } catch (t: Throwable) {
-            if (failure == null) failure = t
-        }
-        failure?.let { throw it }
-        return null
-    }
-
-    private fun evaluateWithQuickJs(script: String): String? = QuickJs.create().use { it.evaluate(script) as? String }
-
-    private fun evaluateWithGraalJs(script: String): String? {
-        val contextClass = Class.forName("org.graalvm.polyglot.Context")
-        val builder = contextClass.getMethod("newBuilder", Array<String>::class.java)
-            .invoke(null, arrayOf("js"))
-        val context = builder.javaClass.getMethod("build").invoke(builder) as AutoCloseable
-        try {
-            val value = contextClass.getMethod("eval", String::class.java, CharSequence::class.java)
-                .invoke(context, "js", script)
-            return value.javaClass.getMethod("asString").invoke(value) as? String
-        } finally {
-            runCatching { context.close() }
-        }
     }
 
     // Brace pairs of the source, skipping strings, templates, regex literals and comments

@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "MangaGo"
-    versionCode = 11
+    versionCode = 46
     contentWarning = ContentWarning.MIXED
 
     source {

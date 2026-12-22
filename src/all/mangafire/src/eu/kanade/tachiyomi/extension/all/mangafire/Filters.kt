@@ -1,179 +1,185 @@
 package eu.kanade.tachiyomi.extension.all.mangafire
 
 import eu.kanade.tachiyomi.source.model.Filter
+import okhttp3.HttpUrl
 
-internal class GenreOption(name: String, val value: String) : Filter.TriState(name)
-
-internal class CheckBoxOption(name: String, val value: String) : Filter.CheckBox(name)
-
-internal class TypeFilter :
-    Filter.Group<CheckBoxOption>(
-        "Type",
-        listOf("Manga", "Manhwa", "Manhua", "Other").map { CheckBoxOption(it, it.lowercase().replace(' ', '_')) },
-    ) {
-    val checked: List<String>
-        get() = state.filter { it.state }.map { it.value }
+interface UriFilter {
+    fun addToUri(builder: HttpUrl.Builder)
 }
 
-internal class StatusFilter :
-    Filter.Group<CheckBoxOption>(
-        "Status",
-        listOf("Releasing", "Finished", "On Hiatus", "Discontinued", "Not Yet Released")
-            .map { CheckBoxOption(it, it.lowercase().replace(' ', '_')) },
-    ) {
-    val checked: List<String>
-        get() = state.filter { it.state }.map { it.value }
-}
+class UriMultiSelectOption(name: String, val value: String) : Filter.CheckBox(name)
 
-internal class ContentRatingFilter :
-    Filter.Group<CheckBoxOption>(
-        "Content rating",
-        listOf("Safe", "Suggestive", "Erotica", "Pornographic").map { CheckBoxOption(it, it.lowercase()) },
-    ) {
-    val checked: List<String>
-        get() = state.filter { it.state }.map { it.value }
-}
-
-internal class GenreFilter :
-    Filter.Group<GenreOption>(
-        "Genres (tap twice to exclude)",
-        GENRES.map { GenreOption(it.second, it.first) },
-    ) {
-    fun included(): List<String> = state.filter { it.state == Filter.TriState.STATE_INCLUDE }.map { it.value }
-    fun excluded(): List<String> = state.filter { it.state == Filter.TriState.STATE_EXCLUDE }.map { it.value }
-
-    companion object {
-        // Live values from /api/filter-options (id -> name).
-        private val GENRES = listOf(
-            "1" to "Action",
-            "268929" to "Adult",
-            "78" to "Adventure",
-            "3" to "Avant Garde",
-            "4" to "Boys Love",
-            "5" to "Comedy",
-            "268930" to "Demons",
-            "8" to "Drama",
-            "268931" to "Ecchi",
-            "10" to "Fantasy",
-            "268932" to "Girls Love",
-            "11" to "Gore",
-            "13" to "Hentai",
-            "14" to "Horror",
-            "7" to "Isekai",
-            "44" to "Iyashikei",
-            "17" to "Maho Shoujo",
-            "18" to "Mecha",
-            "20" to "Music",
-            "21" to "Mystery",
-            "22" to "Psychological",
-            "23" to "Romance",
-            "24" to "Sci-Fi",
-            "26" to "Slice of Life",
-            "27" to "Sports",
-            "30" to "Supernatural",
-            "32" to "Thriller",
-        )
-    }
-}
-
-internal class ThemeOption(name: String, val value: String) : Filter.TriState(name)
-
-internal class ThemeFilter :
-    Filter.Group<ThemeOption>(
-        "Themes (tap twice to exclude)",
-        THEMES.map { ThemeOption(it.second, it.first) },
-    ) {
-    fun included(): List<String> = state.filter { it.state == Filter.TriState.STATE_INCLUDE }.map { it.value }
-
-    companion object {
-        private val THEMES = listOf(
-            "268933" to "Aliens",
-            "268934" to "Animals",
-            "268935" to "Cooking",
-            "268936" to "Crossdressing",
-            "268937" to "Delinquents",
-            "268938" to "Demons",
-            "268939" to "Gore",
-            "268940" to "Harem",
-            "268941" to "Idols (Female)",
-            "268957" to "Idols (Male)",
-            "268942" to "Isekai",
-            "268943" to "Magic",
-            "268944" to "Mahou Shoujo",
-            "268945" to "Martial Arts",
-            "268946" to "Military",
-            "268947" to "Music",
-            "268948" to "Office Workers",
-            "268949" to "Otaku Culture",
-            "268950" to "Police",
-            "268951" to "Post-Apocalyptic",
-            "268952" to "Reincarnation",
-            "268953" to "Reverse Harem",
-            "268954" to "Samurai",
-            "268955" to "School",
-            "268959" to "School Life",
-            "268958" to "Survival",
-            "268960" to "Super Powers",
-            "268961" to "Supernatural",
-            "268963" to "Time Travel",
-            "268964" to "Vampire",
-            "268965" to "Video Games",
-            "268966" to "Villainess",
-            "268967" to "Workplace",
-            "268968" to "Zombies",
-        )
-    }
-}
-
-internal class DemographicFilter :
-    Filter.Group<CheckBoxOption>(
-        "Demographics",
-        listOf("Josei", "Seinen", "Shoujo", "Shounen").map { CheckBoxOption(it, it.lowercase()) },
-    ) {
-    val checked: List<String>
-        get() = state.filter { it.state }.map { it.value }
-}
-
-internal class MinChapterFilter : Filter.Text("Minimum chapters")
-
-internal class YearFromFilter : Filter.Text("Year from")
-
-internal class YearToFilter : Filter.Text("Year to")
-
-internal class SortFilter(state: Int = 0) :
-    Filter.Select<String>(
-        "Sort",
-        arrayOf(
-            "Best match (search only)",
-            "Latest update",
-            "Recently added",
-            "Title (A-Z)",
-            "Title (Z-A)",
-            "Year (newest)",
-            "Year (oldest)",
-            "Score",
-            "Trending",
-            "Views (7 days)",
-            "Views (30 days)",
-            "Views (all time)",
-            "Follows",
-        ),
-        state,
-    ) {
-    val selected: String
-        get() = when (state) {
-            1 -> "chapter_updated_at:desc"
-            2 -> "created_at:desc"
-            3 -> "title:asc"
-            4 -> "title:desc"
-            5 -> "year:desc"
-            6 -> "year:asc"
-            7 -> "score:desc"
-            8 -> "trending:desc"
-            9 -> "views_7d:desc"
-            10 -> "views_30d:desc"
-            11 -> "views_total:desc"
-            12 -> "follows_total:desc"
-            else -> ""
+open class UriMultiSelectFilter(
+    name: String,
+    private val param: String,
+    vals: Array<Pair<String, String>>,
+) : Filter.Group<UriMultiSelectOption>(name, vals.map { UriMultiSelectOption(it.first, it.second) }),
+    UriFilter {
+    override fun addToUri(builder: HttpUrl.Builder) {
+        state.filter { it.state }.forEach {
+            builder.addQueryParameter(param, it.value)
         }
+    }
+}
+
+class UriTriSelectOption(name: String, val value: String) : Filter.TriState(name)
+
+open class UriTriSelectFilter(
+    name: String,
+    private val paramIn: String,
+    private val paramEx: String,
+    vals: Array<Pair<String, String>>,
+) : Filter.Group<UriTriSelectOption>(name, vals.map { UriTriSelectOption(it.first, it.second) }),
+    UriFilter {
+    override fun addToUri(builder: HttpUrl.Builder) {
+        state.forEach {
+            when (it.state) {
+                TriState.STATE_INCLUDE -> builder.addQueryParameter(paramIn, it.value)
+                TriState.STATE_EXCLUDE -> builder.addQueryParameter(paramEx, it.value)
+                else -> {}
+            }
+        }
+    }
+}
+
+val CONTENT_RATINGS = listOf("safe", "suggestive", "erotica", "pornographic")
+
+class ContentRatingFilter(
+    defaultRatings: Set<String>,
+    ratings: List<Pair<String, String>> = CONTENT_RATINGS.map {
+        it.replaceFirstChar { c -> c.uppercase() } to it
+    },
+) : UriMultiSelectFilter(
+    "Content Rating",
+    "content_ratings[]",
+    ratings.toTypedArray(),
+) {
+    init {
+        state.forEach { option ->
+            if (option.value in defaultRatings) {
+                option.state = true
+            }
+        }
+    }
+}
+
+class TypeFilter :
+    UriMultiSelectFilter(
+        "Type",
+        "types[]",
+        arrayOf(
+            "Manga" to "manga",
+            "Manhwa" to "manhwa",
+            "Manhua" to "manhua",
+            "Other" to "other",
+        ),
+    )
+
+class GenreFilter(options: List<FilterOptionDto>) :
+    UriTriSelectFilter(
+        "Genres",
+        "genres_in[]",
+        "genres_ex[]",
+        options.map { it.name to it.id.toString() }.toTypedArray(),
+    )
+
+class ThemeFilter(options: List<FilterOptionDto>) :
+    UriMultiSelectFilter(
+        "Themes",
+        "theme_ids[]",
+        options.map { it.name to it.id.toString() }.toTypedArray(),
+    )
+
+class DemographicFilter(options: List<FilterOptionDto>) :
+    UriMultiSelectFilter(
+        "Demographics",
+        "demographics[]",
+        options.map { it.name to it.id.toString() }.toTypedArray(),
+    )
+
+class GenreModeFilter :
+    Filter.Select<String>("Genre and theme match mode", arrayOf("AND", "OR")),
+    UriFilter {
+    override fun addToUri(builder: HttpUrl.Builder) {
+        val mode = if (state == 0) "and" else "or"
+        builder.addQueryParameter("genres_mode", mode)
+        builder.addQueryParameter("theme_mode", mode)
+    }
+}
+
+class StatusFilter :
+    UriMultiSelectFilter(
+        "Status",
+        "statuses[]",
+        arrayOf(
+            "Releasing" to "releasing",
+            "Finished" to "finished",
+            "On Hiatus" to "on_hiatus",
+            "Discontinued" to "discontinued",
+            "Not Yet Released" to "not_yet_released",
+        ),
+    )
+
+class MinChapterFilter :
+    Filter.Text("Minimum chapters"),
+    UriFilter {
+    override fun addToUri(builder: HttpUrl.Builder) {
+        state.toIntOrNull()?.takeIf { it > 0 }?.let {
+            builder.addQueryParameter("min_chap", it.toString())
+        }
+    }
+}
+
+class YearFromFilter :
+    Filter.Text("Release year (From)"),
+    UriFilter {
+    override fun addToUri(builder: HttpUrl.Builder) {
+        state.toIntOrNull()?.let {
+            builder.addQueryParameter("year_from", it.toString())
+        }
+    }
+}
+
+class YearToFilter :
+    Filter.Text("Release year (To)"),
+    UriFilter {
+    override fun addToUri(builder: HttpUrl.Builder) {
+        state.toIntOrNull()?.let {
+            builder.addQueryParameter("year_to", it.toString())
+        }
+    }
+}
+
+class AuthorFilter : Filter.Text("Author / Artist")
+
+class SortFilter :
+    Filter.Sort(
+        "Sort by",
+        SORTS.map { it.first }.toTypedArray(),
+        Selection(1, false),
+    ),
+    UriFilter {
+    override fun addToUri(builder: HttpUrl.Builder) {
+        val field = SORTS[state?.index ?: 1].second
+        // Rank 1 is the best, so the descending choice lists it first
+        val ascending = (state?.ascending ?: false) != (field == "rank")
+        builder.addQueryParameter("order[$field]", if (ascending) "asc" else "desc")
+    }
+
+    private companion object {
+        val SORTS = listOf(
+            "Latest update" to "chapter_updated_at",
+            "Best match" to "relevance",
+            "Recently added" to "created_at",
+            "Title" to "title",
+            "Year" to "year",
+            "Rating" to "score",
+            "Views 7 days" to "views_7d",
+            "Views 30 days" to "views_30d",
+            "Views all time" to "views_total",
+            "Follows" to "follows_total",
+            "Trending" to "trending",
+            "Rank" to "rank",
+        )
+    }
 }

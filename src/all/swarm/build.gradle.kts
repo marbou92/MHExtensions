@@ -4,17 +4,12 @@ plugins {
     alias(kei.plugins.extension)
 }
 
-val languages = listOf(
-    "en", "fr", "ar", "es", "es-la", "pt-br", "id", "th", "vi", "tr",
-    "ru", "de", "it", "zh", "pl",
-)
-
 keiyoushi {
     name = "Swarm"
-    versionCode = 9
+    versionCode = 0
     contentWarning = ContentWarning.MIXED
 
-    languages.forEach { langCode ->
+    listOf("en", "es", "es-419", "fr", "id", "ko", "pl", "pt-BR", "ru", "th", "tr", "vi", "zh").forEach { langCode ->
         source {
             lang = langCode
             baseUrl = "https://swarm.ws"
@@ -22,7 +17,6 @@ keiyoushi {
     }
 
     deeplink {
-        host("swarm.ws")
         path("/comic/..*")
     }
 }

@@ -1,71 +1,63 @@
 package eu.kanade.tachiyomi.extension.ar.mangaswat
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.MarkdownDescription
+import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlin.time.Instant
-
-// Media now serves from the API host; the web host CF-walls Java clients.
-internal fun String.swatMediaUrl(): String = replace("meshmanga.com/v2/media/", "appswat.com/v2/media/")
 
 @Serializable
 class MangaListDto(
     val results: List<MangaDto>,
-    private val next: String? = null,
-) {
-    fun hasNext(): Boolean = next != null
-}
+    val next: String? = null,
+)
 
 @Serializable
 class MangaDto(
     private val id: Int? = null,
-    private val serie_id: Int? = null,
+    @SerialName("serie_id") private val serieId: Int? = null,
     private val title: String,
     private val poster: PosterDto,
 ) {
     fun toSManga(): SManga = SManga.create().apply {
         title = this@MangaDto.title
-        thumbnail_url = poster.medium.swatMediaUrl()
-        url = (id ?: serie_id)!!.toString()
+        thumbnailUrl = poster.medium.toAppHost()
+        url = (id ?: serieId)!!.toString()
     }
 }
 
-/**
- * The series endpoint carries everything the Comix/MangaDot description
- * block needs: the 0..5 `rating` (with `ratings_count`), `views_count`,
- * `chapters_count`, `type`/`status` and the `alternative` names.
- */
 @Serializable
-internal class MangaDetailsDto(
-    val slug: String? = null,
-    val title: String,
-    val poster: PosterDto,
-    val genres: List<AttributesDto> = emptyList(),
-    val story: String? = null,
-    val alternative: String? = null,
-    val author: AttributesDto? = null,
-    val artist: AttributesDto? = null,
-    val type: AttributesDto? = null,
-    val status: AttributesDto? = null,
-    val rating: String? = null,
-    @SerialName("ratings_count") val ratingsCount: Int? = null,
-    @SerialName("views_count") val viewsCount: Long? = null,
-    @SerialName("chapters_count") val chaptersCount: Int? = null,
+class MangaDetailsDto(
+    private val id: Int,
+    private val title: String,
+    private val poster: PosterDto,
+    private val alternative: String? = null,
+    private val type: AttributesDto? = null,
+    private val genres: List<AttributesDto> = emptyList(),
+    private val story: String? = null,
+    private val author: AttributesDto? = null,
+    private val artist: AttributesDto? = null,
+    private val status: StatusDto? = null,
 ) {
     fun toSManga(): SManga = SManga.create().apply {
+        url = id.toString()
         title = this@MangaDetailsDto.title
-        thumbnail_url = poster.medium.swatMediaUrl()
-        description = story
-        genre = genres.joinToString { it.name }
+        thumbnailUrl = poster.medium.toAppHost()
+        description = MarkdownDescription.Builder()
+            .description(story)
+            .altTitles(alternative?.split("|").orEmpty())
+            .build()
+        genres = (listOfNotNull(type) + this@MangaDetailsDto.genres).map { it.name }
         author = this@MangaDetailsDto.author?.name
         artist = this@MangaDetailsDto.artist?.name
-        status = when (this@MangaDetailsDto.status?.name) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+        status = when (this@MangaDetailsDto.status?.id) {
+            79 -> SManga.Status.ONGOING
+            80 -> SManga.Status.COMPLETED
+            81 -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -78,12 +70,23 @@ class ChapterListDto(
 
 @Serializable
 class PageListDto(
+    val serie: SerieRefDto,
     val images: List<PageDto>,
+)
+
+@Serializable
+class SerieRefDto(
+    val id: Int,
 )
 
 @Serializable
 class PosterDto(
     val medium: String,
+)
+
+@Serializable
+class StatusDto(
+    val id: Int,
 )
 
 @Serializable
@@ -101,18 +104,21 @@ class ChapterDto(
     fun toSChapter(): SChapter = SChapter.create().apply {
         name = chapter
         url = "/chapters/$id/$slug/"
-        date_upload = Instant.parseOrNull(createdAt)?.toEpochMilliseconds() ?: 0L
-        chapter_number = chapter.toFloatOrNull() ?: 0f
-
-        // Not used
-        memo = buildJsonObject {
-            put("id", id)
-            put("slug", slug)
-        }
+        dateUpload = Instant.tryParse(createdAt)
     }
 }
 
 @Serializable
 class PageDto(
     val image: String,
+    val order: Int,
 )
+
+@Serializable
+class GenreDto(
+    val id: Int,
+    val name: String,
+)
+
+// Cached API responses can carry the website's host
+fun String.toAppHost(): String = toHttpUrl().newBuilder().host(MangaSwat.APP_HOST).build().toString()

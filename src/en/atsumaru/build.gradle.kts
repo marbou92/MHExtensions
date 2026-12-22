@@ -6,16 +6,18 @@ plugins {
 
 keiyoushi {
     name = "Atsumaru"
-    versionCode = 29
+    versionCode = 30
     contentWarning = ContentWarning.MIXED
 
     source {
         lang = "en"
         baseUrl = "https://atsu.moe"
+        id = 6354986011843597399
+        versionId = 2
     }
 
     deeplink {
-        host("atsu.moe")
         path("/manga/..*")
+        path("/read/..*")
     }
 }

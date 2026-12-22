@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "MangaTek"
-    versionCode = 12
+    versionCode = 16
     contentWarning = ContentWarning.SAFE
 
     source {
@@ -15,8 +15,6 @@ keiyoushi {
     }
 
     deeplink {
-        host("mangatek.com")
-        host("www.mangatek.com")
         path("/manga/..*")
         path("/reader/..*")
     }

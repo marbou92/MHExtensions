@@ -1,625 +1,340 @@
 package eu.kanade.tachiyomi.extension.all.mangafire
 
-import android.content.SharedPreferences
-import androidx.preference.ListPreference
+import androidx.preference.MultiSelectListPreference
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
-import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.network.asObservableSuccess
 import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.online.HttpSource
 import keiyoushi.annotation.Source
-import keiyoushi.cloudflare.CloudflareSolverInterceptor
+import keiyoushi.network.Fetch
+import keiyoushi.network.get
 import keiyoushi.network.rateLimit
+import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.firstInstanceOrNull
-import keiyoushi.utils.getPreferencesLazy
+import keiyoushi.utils.getPreferences
+import keiyoushi.utils.getStringOrNull
 import keiyoushi.utils.parseAs
-import kotlinx.serialization.Serializable
+import keiyoushi.utils.toJsonElement
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.Interceptor
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.Response
-import org.jsoup.Jsoup
-import rx.Observable
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
-/**
- * MangaFire (mangafire.to).
- *
- * React SPA backed by a clean JSON API. Every protected endpoint requires a
- * `vrf` protection token computed by the site's own obfuscated script. This
- * extension runs that exact script offline inside an app WebView (see
- * [VrfGenerator] for why the WebView is the only engine that can sign here)
- * and signs each request the way the site does:
- *
- *   canonical = path + "?" + sorted("k=v"; arrays k[0]=v, objects k[key]=v)
- *   request   = path + "?" + url-encoded params + "&vrf=" + token
- *
- * One source per content language (Mihon's source-language UI), matching the
- * site's own language editions: en, fr, es, es-la, pt, pt-br, ja.
- */
 @Source
 abstract class MangaFire :
-    HttpSource(),
+    KeiSource(),
     ConfigurableSource {
-
-    private val apiUrl: String
-        get() = "$baseUrl/api"
-
-    override val supportsLatest = true
-
-    private val preferences: SharedPreferences by getPreferencesLazy()
-
-    override val client: OkHttpClient = network.client.newBuilder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        // mangafire.to sits behind Cloudflare and increasingly challenges
-        // non-browser TLS fingerprints with a 403 "Just a moment" page (the
-        // site itself opens fine in WebView - the cookies the WebView earns
-        // are shared back to okhttp through this interceptor's solver).
-        .addInterceptor(CloudflareSolverInterceptor(setOf("mangafire.to")))
-        .rateLimit(3)
-        .addInterceptor(::selfHealInvalidToken)
-        .build()
-
-    init {
-        // Warm the signing WebView while the app is still setting up the
-        // Browse screen so the first request does not pay the cold start.
-        Thread({ VrfGenerator.warmUp() }, "MangaFire-vrf-warmup").apply {
-            isDaemon = true
-            start()
+    private val langCode: String
+        get() = when (lang) {
+            "es-419" -> "es-la"
+            "pt-BR" -> "pt-br"
+            else -> lang
         }
+
+    private val baseUrlHost get() = baseUrl.toHttpUrl().host
+
+    override fun OkHttpClient.Builder.configureClient() = apply {
+        rateLimit(2) { it.host == baseUrlHost }
+        addInterceptor(VrfSigner { client }.interceptor())
+        addInterceptor(ChallengeSolverInterceptor({ client.cookieJar }, { solveCaptcha }))
     }
 
-    override fun headersBuilder() = super.headersBuilder()
-        .set("Referer", "$baseUrl/")
-        .set("X-Requested-With", "XMLHttpRequest")
-
-    // ========================= Popular & Latest ==========================
-
-    override fun popularMangaRequest(page: Int) = titlesRequest(page) {
-        put("limit", VrfGenerator.scalar("24"))
-        // The server rebuilds the signed canonical from the parsed
-        // query and PHP re-indexes `languages[]` into `languages[0]`. A
-        // `languages[]=`-style wire form no longer matches the token and every
-        // listing dies with 403 "Invalid token.". Send the language as an
-        // indexed object so BOTH the canonical and the wire carry
-        // `languages[0]=<lang>` (200 with this shape, 403 with
-        // the old one).
-        put("languages", VrfGenerator.obj(mapOf("0" to lang)))
-        put("order", VrfGenerator.obj(mapOf("trending" to "desc")))
-        put("page", VrfGenerator.scalar(page.toString()))
+    override fun Headers.Builder.configureHeaders() = apply {
+        set("Accept", "application/json")
     }
 
-    override fun popularMangaParse(response: Response) = titlesParse(response)
+    private val preferences = getPreferences()
 
-    override fun latestUpdatesRequest(page: Int) = titlesRequest(page) {
-        put("limit", VrfGenerator.scalar("24"))
-        // Same indexed-language rule as popular. See the note there.
-        put("languages", VrfGenerator.obj(mapOf("0" to lang)))
-        put("order", VrfGenerator.obj(mapOf("chapter_updated_at" to "desc")))
-        put("page", VrfGenerator.scalar(page.toString()))
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
+        val url = "$baseUrl/api/v2/titles".toHttpUrl().newBuilder().apply {
+            addQueryParameter("order[views_30d]", "desc")
+            addQueryParameter("languages[]", langCode)
+            addQueryParameter("page", page.toString())
+            addQueryParameter("limit", "50")
+            ContentRatingFilter(contentRating).addToUri(this)
+        }.build()
+        return parseMangaList(client.get(url, Fetch.XHR))
     }
 
-    override fun latestUpdatesParse(response: Response) = titlesParse(response)
-
-    // ============================== Search ===============================
-
-    override fun fetchSearchManga(page: Int, query: String, filters: FilterList): Observable<MangasPage> {
-        if (query.startsWith("https://")) {
-            return deeplinkHandler(query)
-        }
-        return super.fetchSearchManga(page, query, filters)
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
+        val url = "$baseUrl/api/v2/titles".toHttpUrl().newBuilder().apply {
+            addQueryParameter("order[chapter_updated_at]", "desc")
+            addQueryParameter("languages[]", langCode)
+            addQueryParameter("page", page.toString())
+            addQueryParameter("limit", "50")
+            ContentRatingFilter(contentRating).addToUri(this)
+        }.build()
+        return parseMangaList(client.get(url, Fetch.XHR))
     }
 
-    override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request = titlesRequest(page) {
-        put("limit", VrfGenerator.scalar("24"))
-        put("page", VrfGenerator.scalar(page.toString()))
-        // Same indexed-language rule as popular. See the note there.
-        put("languages", VrfGenerator.obj(mapOf("0" to lang)))
-
-        val trimmed = query.trim()
-        if (trimmed.isNotEmpty()) put("keyword", VrfGenerator.scalar(trimmed))
-
-        filters.firstInstanceOrNull<TypeFilter>()?.checked?.takeIf(List<Any>::isNotEmpty)?.let {
-            put("types", VrfGenerator.list(it))
-        }
-        filters.firstInstanceOrNull<StatusFilter>()?.checked?.takeIf(List<Any>::isNotEmpty)?.let {
-            put("statuses", VrfGenerator.list(it))
-        }
-        filters.firstInstanceOrNull<ContentRatingFilter>()?.checked?.takeIf(List<Any>::isNotEmpty)?.let {
-            put("content_rating", VrfGenerator.list(it))
-        }
-        val include = filters.firstInstanceOrNull<GenreFilter>()?.included().orEmpty()
-        if (include.isNotEmpty()) put("genres_in", VrfGenerator.list(include))
-        val exclude = filters.firstInstanceOrNull<GenreFilter>()?.excluded().orEmpty()
-        if (exclude.isNotEmpty()) put("genres_ex", VrfGenerator.list(exclude))
-        filters.firstInstanceOrNull<ThemeFilter>()?.included()?.takeIf(List<Any>::isNotEmpty)?.let {
-            put("theme_ids", VrfGenerator.list(it))
-        }
-        filters.firstInstanceOrNull<DemographicFilter>()?.checked?.takeIf(List<Any>::isNotEmpty)?.let {
-            put("demographics", VrfGenerator.list(it))
-        }
-        filters.firstInstanceOrNull<MinChapterFilter>()?.state?.takeIf(String::isNotBlank)?.let {
-            put("min_chap", VrfGenerator.scalar(it))
-        }
-        filters.firstInstanceOrNull<YearFromFilter>()?.state?.takeIf(String::isNotBlank)?.let {
-            put("year_from", VrfGenerator.scalar(it))
-        }
-        filters.firstInstanceOrNull<YearToFilter>()?.state?.takeIf(String::isNotBlank)?.let {
-            put("year_to", VrfGenerator.scalar(it))
-        }
-        filters.firstInstanceOrNull<SortFilter>()?.selected?.takeIf { it.isNotBlank() }?.let { order ->
-            val (field, dir) = order.split(':', ' ').let { it[0] to it[1] }
-            put("order", VrfGenerator.obj(mapOf(field to dir)))
-        }
+    private fun parseMangaList(response: Response): MangasPage {
+        val data = response.parseAs<ApiResponse<MangaDto>>()
+        val mangas = data.data.map { it.toSManga() }
+        return MangasPage(mangas, data.meta?.hasMore ?: false)
     }
 
-    override fun searchMangaParse(response: Response) = titlesParse(response)
-
-    private fun deeplinkHandler(query: String): Observable<MangasPage> {
-        val url = query.toHttpUrl()
-        if (url.host != "mangafire.to") return Observable.just(MangasPage(emptyList(), false))
-        val hid = url.pathSegments.getOrNull(1)?.substringBefore('-')
-            ?: return Observable.just(MangasPage(emptyList(), false))
-
-        return client.newCall(detailsRequestByUrl(hid))
-            .asObservableSuccess()
-            .map { MangasPage(listOf(mangaDetailsParse(it)), false) }
+    private val authorTagCache = object : LinkedHashMap<String, TagDto?>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TagDto?>?) = size > 20
     }
 
-    private fun titlesRequest(page: Int, block: MutableMap<String, VrfGenerator.Param>.() -> Unit): Request {
-        val params = buildMap(block)
-        val vrf = VrfGenerator.token("/titles", params)
-        val url = buildUrl("/titles", params, vrf)
-        return GET(url, headers)
-    }
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
+        val authorQuery = filters.firstInstanceOrNull<AuthorFilter>()?.state.orEmpty().trim()
 
-    private fun titlesParse(response: Response): MangasPage {
-        val data = response.parseAs<TitlesResponse>()
-        val mangas = data.items.map { it.toSManga() }
-        return MangasPage(mangas, data.meta?.hasNext ?: (data.items.size >= 24))
-    }
-
-    private fun TitleDto.toSManga() = SManga.create().apply {
-        url = "/title/$hid-$slug"
-        title = this@toSManga.title
-        thumbnail_url = poster?.medium ?: poster?.large
-        status = when (this@toSManga.status) {
-            "releasing" -> SManga.ONGOING
-            "finished" -> SManga.COMPLETED
-            "on_hiatus" -> SManga.ON_HIATUS
-            "discontinued" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+        val authorTag = authorQuery.takeIf { it.isNotBlank() }?.let { keyword ->
+            authorTagCache.getOrPut(keyword) {
+                val tagUrl = "$baseUrl/api/v2/tags".toHttpUrl().newBuilder().apply {
+                    addQueryParameter("keyword", keyword)
+                }.build()
+                val tags = client.get(tagUrl, Fetch.XHR).parseAs<TagResponse>()
+                tags.data.firstOrNull { it.type == "author" || it.type == "artist" }
+            } ?: return MangasPage(emptyList(), false)
         }
-    }
 
-    // ============================== Details ==============================
+        val url = "$baseUrl/api/v2/titles".toHttpUrl().newBuilder().apply {
+            if (query.isNotBlank()) {
+                addQueryParameter("keyword", query.trim())
+            }
+            addQueryParameter("languages[]", langCode)
+            addQueryParameter("page", page.toString())
+            addQueryParameter("limit", "50")
 
-    private fun detailsRequestByUrl(hid: String): Request {
-        val vrf = VrfGenerator.token("/titles/$hid", emptyMap())
-        return GET("$apiUrl/titles/$hid?vrf=$vrf", headers)
-    }
-
-    override fun mangaDetailsRequest(manga: SManga): Request = detailsRequestByUrl(hidOf(manga))
-
-    override fun mangaDetailsParse(response: Response): SManga {
-        val dto = response.parseAs<TitleDetailsResponse>().data
-        val showTags = showTagsPref()
-
-        val stars = dto.rating?.takeIf { dto.ratingCount == null || dto.ratingCount > 0 }
-            ?.let { rating ->
-                val full = (rating / 2).toInt().coerceIn(0, 5)
-                "★".repeat(full) + "☆".repeat(5 - full) + " $rating"
+            if (authorTag != null) {
+                addQueryParameter(if (authorTag.type == "artist") "artists[]" else "authors[]", authorTag.id.toString())
             }
 
-        val infoLine = if (showExtraInfoPref()) {
-            buildList {
-                dto.year?.let { add("**Year:** $it") }
-                dto.latestChapter?.let { add("**Chapters:** ${it.toString().removeSuffix(".0")}") }
-                dto.follows?.takeIf { it > 0 }?.let { add("**Tracked:** $it") }
-                dto.contentRating?.let { add("**Content Rating:** ${it.replaceFirstChar { c -> c.uppercase(Locale.ROOT) }}") }
-                dto.ratingCount?.takeIf { it > 0 }?.let { add("**$it ratings**") }
-            }.joinToString(" · ")
-        } else {
-            ""
-        }
+            filters
+                .filterIsInstance<UriFilter>()
+                .forEach { it.addToUri(this) }
+        }.build()
 
-        val synopsis = dto.synopsisHtml?.let { html ->
-            Jsoup.parseBodyFragment(html).wholeText()
-                .replace(Regex("\n{3,}"), "\n\n")
-                .trim()
-        }.orEmpty()
-
-        val desc = buildString {
-            val position = scorePositionPref()
-            if (position == "top" && stars != null) {
-                append(stars, "\n")
-                if (infoLine.isNotEmpty()) append(infoLine, "\n\n")
-            }
-            if (position == "none" && infoLine.isNotEmpty()) append(infoLine, "\n\n")
-
-            append(synopsis)
-
-            if (isNotEmpty()) {
-                append("\n\n")
-            }
-            append("---\n\n")
-
-            val links = listOfNotNull(
-                dto.links?.mal?.let { "[MyAnimeList]($it)" },
-                dto.links?.al?.let { "[AniList]($it)" },
-                dto.links?.mu?.let { "[MangaUpdates]($it)" },
-                dto.links?.md?.let { "[MangaDex]($it)" },
-            )
-            if (links.isNotEmpty()) {
-                append("**Links:**\n")
-                links.forEach { append("- $it\n") }
-            }
-
-            if (showAltNamesPref() && dto.altTitles.isNotEmpty()) {
-                append("\n**Alternative Names:**\n")
-                dto.altTitles.forEach { append("- ", it.trim(), "\n") }
-            }
-
-            if (position == "end" && stars != null) {
-                if (isNotEmpty()) append("\n")
-                append(stars)
-                if (infoLine.isNotEmpty()) append("\n", infoLine)
-            }
-        }.trim()
-
-        return SManga.create().apply {
-            url = "/title/${dto.hid}-${dto.slug}"
-            title = dto.title
-            author = dto.authors?.mapNotNull { it.title }?.joinToString(", ")?.ifBlank { null }
-            artist = dto.artists?.mapNotNull { it.title }?.joinToString(", ")?.ifBlank { null }
-            genre = buildList {
-                dto.genres?.forEach { add(it.title) }
-                dto.themes?.takeIf { showTags }?.forEach { add(it.title) }
-                dto.demographics?.takeIf { showTags }?.forEach { add(it.title) }
-            }.distinct().joinToString(", ").ifBlank { null }
-            status = when (dto.status) {
-                "releasing" -> SManga.ONGOING
-                "finished" -> SManga.COMPLETED
-                "on_hiatus" -> SManga.ON_HIATUS
-                "discontinued" -> SManga.CANCELLED
-                else -> SManga.UNKNOWN
-            }
-            thumbnail_url = dto.poster?.large ?: dto.poster?.medium
-            description = desc.ifBlank { synopsis.ifBlank { null } }
-            initialized = true
-        }
+        return parseMangaList(client.get(url, Fetch.XHR))
     }
 
-    override fun getMangaUrl(manga: SManga): String = "$baseUrl${manga.url}"
-
-    // ============================= Chapters ==============================
-
-    override fun chapterListRequest(manga: SManga): Request {
-        val hid = hidOf(manga)
-        return fetchChapterPage(hid, 1)
+    override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
+        if (url.host != baseUrlHost || url.pathSegments.size < 2) return null
+        return fetchMangaDetails(getHid(url.pathSegments[1])).apply { initialized = true }
     }
 
-    private fun fetchChapterPage(hid: String, page: Int): Request {
-        val params = linkedMapOf(
-            "language" to VrfGenerator.scalar(lang),
-            "limit" to VrfGenerator.scalar("200"),
-            "page" to VrfGenerator.scalar(page.toString()),
-            "sort" to VrfGenerator.scalar("number"),
-            "order" to VrfGenerator.scalar("desc"),
+    override suspend fun getMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): SMangaUpdate {
+        val hid = getHid(manga.url)
+
+        return SMangaUpdate(
+            manga = { if (fetchDetails) fetchMangaDetails(hid) else manga },
+            chapters = { if (fetchChapters) fetchChapters(hid, manga.url) else chapters },
         )
-        val vrf = VrfGenerator.token("/titles/$hid/chapters", params)
-        val url = buildUrl("/titles/$hid/chapters", params, vrf)
-        return GET(url, headers)
     }
 
-    private val chapterPages = ConcurrentHashMap<String, MutableList<ChapterDto>>()
+    private suspend fun fetchMangaDetails(hid: String): SManga = client.get("$baseUrl/api/v2/titles/$hid", Fetch.XHR).parseAs<MangaDetailsResponse>().data.toSManga()
 
-    override fun chapterListParse(response: Response): List<SChapter> {
-        val hid = response.request.url.pathSegments.getOrNull(2) ?: ""
-        val page = response.request.url.queryParameter("page")?.toIntOrNull() ?: 1
-        val data = response.parseAs<ChaptersPageResponse>()
+    private suspend fun fetchChapters(hid: String, mangaUrl: String): List<SChapter> {
+        val memo = buildJsonObject { put(MEMO_MANGA_URL, mangaUrl) }
 
-        val collected = chapterPages.getOrPut(hid) { mutableListOf() }
-        collected += data.items
-
-        val lastPage = data.meta?.lastPage ?: 1
-        if (page < lastPage && data.items.isNotEmpty()) {
-            client.newCall(fetchChapterPage(hid, page + 1)).execute().use { next ->
-                collected += next.parseAs<ChaptersPageResponse>().items
-            }
+        if (showAsVolumes) {
+            val volumes = fetchAllPages("$baseUrl/api/v2/titles/$hid/volumes") { it.parseAs<ApiResponse<VolumeDto>>() }
+            if (volumes.isNotEmpty()) return volumes.map { it.toSChapter(memo) }
         }
-        chapterPages.remove(hid)
 
-        val officialBadge = "Official"
-        return collected
-            .sortedByDescending { it.number ?: 0f }
-            .map { dto ->
-                SChapter.create().apply {
-                    url = (dto.id ?: 0L).toString()
-                    name = buildString {
-                        val number = dto.number?.toString()?.removeSuffix(".0").orEmpty()
-                        append("Chapter ", number)
-                        dto.name?.takeIf(String::isNotBlank)?.let { append(": ", it) }
-                        if (dto.type == "official") append(" [$officialBadge]")
-                    }.trim()
-                    chapter_number = dto.number ?: 0f
-                    date_upload = (dto.createdAt ?: 0L) * 1000L
-                    scanlator = if (dto.type == "official") officialBadge else null
+        val chapters = fetchAllPages("$baseUrl/api/v2/titles/$hid/chapters") { it.parseAs<ApiResponse<ChapterDto>>() }
+            .map { it.toSChapter(memo) }
+
+        if (!mergeChapters) return chapters
+
+        return chapters
+            .sortedBy { chapter ->
+                val isOfficial = "official" in chapter.scanlators
+                if (preferOfficial) !isOfficial else isOfficial
+            }
+            .distinctBy { it.chapterNumber }
+            .sortedByDescending { it.chapterNumber }
+    }
+
+    private suspend fun <T> fetchAllPages(endpoint: String, parse: (Response) -> ApiResponse<T>): List<T> = coroutineScope {
+        fun url(page: Int) = endpoint.toHttpUrl().newBuilder()
+            .addQueryParameter("language", langCode)
+            .addQueryParameter("order", "desc")
+            .addQueryParameter("page", page.toString())
+            .addQueryParameter("limit", "200")
+            .addQueryParameter("with_total", "1")
+            .build()
+
+        val first = parse(client.get(url(1), Fetch.XHR))
+        val rest = (2..(first.meta?.lastPage ?: 1)).map { page ->
+            async { parse(client.get(url(page), Fetch.XHR)).data }
+        }
+        first.data + rest.awaitAll().flatten()
+    }
+
+    override fun getChapterUrl(chapter: SChapter): String {
+        val mangaUrl = chapter.memo.getStringOrNull(MEMO_MANGA_URL) ?: error("Refresh manga")
+        val path = if (chapter.url.startsWith(VOLUME_PREFIX)) chapter.url else "chapter/${chapter.url}"
+        return "$baseUrl$mangaUrl/$path"
+    }
+
+    override val supportsRelatedMangas = true
+
+    override val supportRelatedMangasBySearch = true
+
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
+        val url = "$baseUrl/api/v2/titles/${getHid(manga.url)}/recommendations".toHttpUrl().newBuilder().apply {
+            addQueryParameter("languages[]", langCode)
+            addQueryParameter("page", "1")
+            addQueryParameter("limit", "30")
+            ContentRatingFilter(contentRating).addToUri(this)
+        }.build()
+        return client.get(url, Fetch.XHR).parseAs<ApiResponse<MangaDto>>().data.map { it.toSManga() }
+    }
+
+    override suspend fun getPageList(chapter: SChapter): List<Page> {
+        // Older versions saved the chapter's web path
+        if (chapter.url.startsWith("/")) error("Refresh manga")
+
+        val endpoint = if (chapter.url.startsWith(VOLUME_PREFIX)) {
+            "volumes/${chapter.url.removePrefix(VOLUME_PREFIX)}"
+        } else {
+            "chapters/${chapter.url}"
+        }
+
+        val data = client.get("$baseUrl/api/v2/$endpoint", Fetch.XHR).parseAs<PagesResponse>()
+        return data.data.pages.items.mapIndexed { index, page ->
+            Page(index, imageUrl = page.url)
+        }
+    }
+
+    override val supportsFilterFetching = true
+
+    override suspend fun fetchFilterData(): JsonElement = client.get("$baseUrl/api/v2/filter-options", Fetch.XHR)
+        .parseAs<FilterOptionsResponse>().data.toJsonElement()
+
+    override fun getFilterList(data: JsonElement?): FilterList {
+        val options = data?.parseAs<FilterOptionsDto>()
+        return FilterList(
+            buildList<Filter<*>> {
+                add(ContentRatingFilter(contentRating))
+                add(Filter.Separator())
+                add(TypeFilter())
+                add(Filter.Separator())
+                if (options != null) {
+                    add(GenreModeFilter())
+                    add(GenreFilter(options.genres))
+                    add(Filter.Separator())
+                    add(ThemeFilter(options.themes))
+                    add(Filter.Separator())
+                    add(DemographicFilter(options.demographics))
+                    add(Filter.Separator())
                 }
-            }
+                add(StatusFilter())
+                add(Filter.Separator())
+                add(AuthorFilter())
+                add(YearFromFilter())
+                add(YearToFilter())
+                add(MinChapterFilter())
+                add(Filter.Separator())
+                add(SortFilter())
+            },
+        )
     }
 
-    // =============================== Pages ===============================
-
-    override fun pageListRequest(chapter: SChapter): Request {
-        val chapterId = chapter.url
-        val vrf = VrfGenerator.token("/chapters/$chapterId", emptyMap())
-        return GET("$apiUrl/chapters/$chapterId?vrf=$vrf", headers)
-    }
-
-    override fun pageListParse(response: Response): List<Page> {
-        val data = response.parseAs<ChapterPagesResponse>().data
-        return data.pages.mapIndexed { index, image ->
-            Page(index, imageUrl = image.url)
+    private fun getHid(url: String): String {
+        val lastPart = url.removeSuffix("/").substringAfterLast("/")
+        return when {
+            lastPart.contains(".") -> lastPart.substringAfterLast(".")
+            lastPart.contains("-") -> lastPart.substringBefore("-")
+            else -> lastPart
         }
     }
 
-    override fun imageUrlParse(response: Response): String = throw UnsupportedOperationException()
+    private val contentRating: Set<String>
+        get() = preferences.getStringSet(CONTENT_RATING_PREF, emptySet()) ?: emptySet()
 
-    // ============================ Preferences ============================
+    private val showAsVolumes: Boolean
+        get() = preferences.getBoolean(PREF_SHOW_AS_VOLUMES, false)
 
-    private fun showTagsPref() = preferences.getBoolean(PREF_TAGS, true)
-    private fun showExtraInfoPref() = preferences.getBoolean(PREF_EXTRA_INFO, true)
-    private fun showAltNamesPref() = preferences.getBoolean(PREF_ALT_NAMES, true)
-    private fun scorePositionPref() = preferences.getString(PREF_SCORE_POSITION, "top") ?: "top"
+    private val mergeChapters: Boolean
+        get() = preferences.getBoolean(PREF_MERGE_CHAPTERS, false)
+
+    private val preferOfficial: Boolean
+        get() = preferences.getBoolean(PREF_PREFER_OFFICIAL, true)
+
+    private val solveCaptcha: Boolean
+        get() = preferences.getBoolean(PREF_SOLVE_CAPTCHA, false)
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
-        SwitchPreferenceCompat(screen.context).apply {
-            key = PREF_TAGS
-            title = "Show themes and demographics in genres"
-            summary = "Adds theme and demographic tags below the main genres"
-            setDefaultValue(true)
-        }.let(screen::addPreference)
-
-        SwitchPreferenceCompat(screen.context).apply {
-            key = PREF_EXTRA_INFO
-            title = "Show extra info in description"
-            summary = "Year, chapter count, tracking and ratings below the score"
-            setDefaultValue(true)
-        }.let(screen::addPreference)
-
-        SwitchPreferenceCompat(screen.context).apply {
-            key = PREF_ALT_NAMES
-            title = "Show alternative names"
-            summary = "Append the site's alternative titles to the description"
-            setDefaultValue(true)
-        }.let(screen::addPreference)
-
-        ListPreference(screen.context).apply {
-            key = PREF_SCORE_POSITION
-            title = "Score position"
-            summary = "%s"
-            entries = arrayOf("Top of description", "Bottom of description", "Hidden")
-            entryValues = arrayOf("top", "end", "none")
-            setDefaultValue("top")
-        }.let(screen::addPreference)
-    }
-
-    // ============================= Helpers ===============================
-
-    /**
-     * Replays a 403 "Invalid token." response with a freshly signed token.
-     * Everything else (Cloudflare 403s carry no vrf and an HTML body; image
-     * hosts are other domains) passes through untouched.
-     */
-    private fun selfHealInvalidToken(chain: Interceptor.Chain): Response {
-        val request = chain.request()
-        val response = chain.proceed(request)
-        val url = request.url
-
-        if (response.code != 403 || url.queryParameter("vrf") == null || url.host != baseUrl.toHttpUrl().host) {
-            return response
-        }
-        val bodyText = runCatching { response.peekBody(4096L).string() }.getOrNull()
-        if (bodyText?.contains("Invalid token") != true) return response
-
-        val params = rebuildSignedParams(url) ?: return response
-        val signPath = url.encodedPathSegments
-            .takeIf { it.firstOrNull() == "api" }
-            ?.let { "/" + it.drop(1).joinToString("/") }
-            ?: url.encodedPath
-        VrfGenerator.invalidate()
-        val freshVrf = runCatching {
-            VrfGenerator.token(signPath, params, forceWebView = true)
-        }.getOrNull() ?: return response
-
-        response.close()
-        return chain.proceed(
-            request.newBuilder()
-                .url(url.newBuilder().setQueryParameter("vrf", freshVrf).build())
-                .build(),
-        )
-    }
-
-    /** Rebuilds the [VrfGenerator.Param] map a signed request URL carried:
-     * `k[]=v` (repeated) is a list, `k[name]=v` an object, bare `k=v` text. */
-    private fun rebuildSignedParams(url: HttpUrl): Map<String, VrfGenerator.Param>? {
-        val texts = linkedMapOf<String, String>()
-        val lists = linkedMapOf<String, MutableList<Pair<Int, String>>>()
-        val maps = linkedMapOf<String, MutableList<Pair<String, String>>>()
-        for (name in url.queryParameterNames) {
-            if (name == "vrf") continue
-            val values = url.queryParameterValues(name)
-            when {
-                name.endsWith("[]") ->
-                    lists.getOrPut(name.removeSuffix("[]")) { mutableListOf() }
-                        .addAll(values.mapIndexed { index, v -> index to (v ?: "") })
-                name.endsWith("]") -> {
-                    val key = name.substringBefore('[')
-                    val index = name.substringAfter('[', "").removeSuffix("]")
-                    maps.getOrPut(key) { mutableListOf() }
-                        .add(index to values.firstOrNull().orEmpty())
-                }
-                else -> texts[name] = values.firstOrNull().orEmpty()
+        MultiSelectListPreference(screen.context).apply {
+            key = CONTENT_RATING_PREF
+            title = "Content Rating (All by default)"
+            entries = CONTENT_RATINGS.map { it.replaceFirstChar { c -> c.uppercase() } }.toTypedArray()
+            entryValues = CONTENT_RATINGS.toTypedArray()
+            summary = contentRating.joinToString { it.replaceFirstChar { c -> c.uppercase() } }
+            setDefaultValue(emptySet<String>())
+            setOnPreferenceChangeListener { _, values ->
+                @Suppress("UNCHECKED_CAST")
+                val selected = values as Set<String>
+                this.summary = selected.joinToString { it.replaceFirstChar { c -> c.uppercase() } }
+                true
             }
-        }
-        if (texts.isEmpty() && lists.isEmpty() && maps.isEmpty()) return emptyMap()
-        return buildMap {
-            texts.forEach { (k, v) -> put(k, VrfGenerator.scalar(v)) }
-            lists.forEach { (k, v) ->
-                put(k, VrfGenerator.list(v.sortedBy { it.first }.map { it.second }))
-            }
-            maps.forEach { (k, v) -> put(k, VrfGenerator.obj(v.toMap())) }
-        }
-    }
+        }.let(screen::addPreference)
 
-    private fun hidOf(manga: SManga): String {
-        val path = manga.url.substringBefore('#')
-        val segment = path.substringAfterLast('/')
-        return segment.substringBefore('-')
-    }
+        SwitchPreferenceCompat(screen.context).apply {
+            key = PREF_SHOW_AS_VOLUMES
+            title = "Prefer Volume Release"
+            summary = "Lists only the chapters collected in volumes. $SUMMARY_MSG"
+            setDefaultValue(false)
+        }.also(screen::addPreference)
 
-    private fun buildUrl(
-        path: String,
-        params: Map<String, VrfGenerator.Param>,
-        vrf: String,
-    ): HttpUrl {
-        val builder = "$apiUrl$path".toHttpUrl().newBuilder()
-        params.forEach { (key, value) ->
-            when (value) {
-                is VrfGenerator.Param.Text -> builder.addQueryParameter(key, value.value)
-                is VrfGenerator.Param.ListValue -> value.values.forEach { builder.addQueryParameter("$key[]", it) }
-                is VrfGenerator.Param.MapValue -> value.values.forEach { (k, v) -> builder.addQueryParameter("$key[$k]", v) }
-            }
+        val mergeChaptersPref = SwitchPreferenceCompat(screen.context).apply {
+            key = PREF_MERGE_CHAPTERS
+            title = "Merge duplicate chapters"
+            summary = SUMMARY_MSG
+            setDefaultValue(false)
+        }.also(screen::addPreference)
+
+        val preferOfficialPref = SwitchPreferenceCompat(screen.context).apply {
+            key = PREF_PREFER_OFFICIAL
+            title = "Prefer official chapters"
+            setDefaultValue(true)
+            setEnabled(mergeChapters)
+        }.also(screen::addPreference)
+
+        mergeChaptersPref.setOnPreferenceChangeListener { _, newValue ->
+            preferOfficialPref.setEnabled(newValue as Boolean)
+            true
         }
-        builder.addQueryParameter("vrf", vrf)
-        return builder.build()
+
+        SwitchPreferenceCompat(screen.context).apply {
+            key = PREF_SOLVE_CAPTCHA
+            title = "Automatically solve shape-selecting captcha"
+            setDefaultValue(false)
+        }.also(screen::addPreference)
     }
 
     companion object {
-        private const val PREF_TAGS = "pref_tags_in_genre"
-        private const val PREF_EXTRA_INFO = "pref_extra_info"
-        private const val PREF_ALT_NAMES = "pref_alt_names"
-        private const val PREF_SCORE_POSITION = "pref_score_position"
+        // Volume ids have the same form as chapter ids, so the prefix keeps the two apart
+        const val VOLUME_PREFIX = "volume/"
+        private const val MEMO_MANGA_URL = "manga_url"
+
+        private const val CONTENT_RATING_PREF = "pref_content_rating"
+        private const val PREF_SHOW_AS_VOLUMES = "show_as_volumes"
+        private const val PREF_MERGE_CHAPTERS = "merge_chapters"
+        private const val PREF_PREFER_OFFICIAL = "prefer_official"
+        private const val PREF_SOLVE_CAPTCHA = "solve_captcha"
+        private const val SUMMARY_MSG = "Requires Chapter List Refresh to Apply"
     }
 }
-
-// ================================ DTOs ==================================
-
-@Serializable
-internal class TitlesResponse(
-    val items: List<TitleDto> = emptyList(),
-    val meta: MetaDto? = null,
-)
-
-@Serializable
-internal class MetaDto(
-    val page: Int = 1,
-    @kotlinx.serialization.SerialName("lastPage") val lastPage: Int = 1,
-    @kotlinx.serialization.SerialName("hasNext") val hasNext: Boolean = false,
-)
-
-@Serializable
-internal class TitleDto(
-    val id: Long,
-    val hid: String,
-    val slug: String,
-    val title: String,
-    val type: String? = null,
-    val status: String? = null,
-    val poster: PosterDto? = null,
-    @kotlinx.serialization.SerialName("latestChapter") val latestChapter: Float? = null,
-    val year: Int? = null,
-    val url: String? = null,
-)
-
-@Serializable
-internal class PosterDto(
-    val small: String? = null,
-    val medium: String? = null,
-    val large: String? = null,
-)
-
-@Serializable
-internal class TitleDetailsResponse(val data: TitleDetailsDto)
-
-@Serializable
-internal class TitleDetailsDto(
-    val id: Long,
-    val hid: String,
-    val slug: String,
-    val title: String,
-    val type: String? = null,
-    val status: String? = null,
-    @kotlinx.serialization.SerialName("contentRating") val contentRating: String? = null,
-    val poster: PosterDto? = null,
-    @kotlinx.serialization.SerialName("latestChapter") val latestChapter: Float? = null,
-    val year: Int? = null,
-    val rank: Int? = null,
-    @kotlinx.serialization.SerialName("synopsisHtml") val synopsisHtml: String? = null,
-    @kotlinx.serialization.SerialName("altTitles") val altTitles: List<String> = emptyList(),
-    val rating: Double? = null,
-    @kotlinx.serialization.SerialName("ratingCount") val ratingCount: Int? = null,
-    val follows: Int? = null,
-    val languages: List<String> = emptyList(),
-    val links: LinksDto? = null,
-    val genres: List<NamedDto>? = null,
-    val themes: List<NamedDto>? = null,
-    val demographics: List<NamedDto>? = null,
-    val authors: List<NamedDto>? = null,
-    val artists: List<NamedDto>? = null,
-)
-
-@Serializable
-internal class LinksDto(
-    val mal: String? = null,
-    val al: String? = null,
-    val mu: String? = null,
-    val md: String? = null,
-)
-
-@Serializable
-internal class NamedDto(val id: Long? = null, val title: String)
-
-@Serializable
-internal class ChaptersPageResponse(
-    val items: List<ChapterDto> = emptyList(),
-    val meta: MetaDto? = null,
-)
-
-@Serializable
-internal class ChapterDto(
-    val id: Long? = null,
-    val number: Float? = null,
-    val name: String? = null,
-    val language: String? = null,
-    val type: String? = null,
-    @kotlinx.serialization.SerialName("createdAt") val createdAt: Long? = null,
-)
-
-@Serializable
-internal class ChapterPagesResponse(val data: ChapterPagesDto)
-
-@Serializable
-internal class ChapterPagesDto(
-    val id: Long,
-    val pages: List<PageImageDto> = emptyList(),
-)
-
-@Serializable
-internal class PageImageDto(
-    val url: String,
-    val width: Int? = null,
-    val height: Int? = null,
-)

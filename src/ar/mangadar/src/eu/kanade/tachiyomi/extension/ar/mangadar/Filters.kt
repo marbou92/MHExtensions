@@ -1,79 +1,66 @@
 package eu.kanade.tachiyomi.extension.ar.mangadar
 
 import eu.kanade.tachiyomi.source.model.Filter
-import eu.kanade.tachiyomi.source.model.FilterList
 
-class TriStateFilter(name: String, val value: String = name, state: Int = STATE_IGNORE) : Filter.TriState(name, state)
-
-class SortFilter :
-    Filter.Select<String>(
-        name = "الترتيب",
-        values = sortOptions.map { it.first }.toTypedArray(),
-    ) {
-    val selected get() = sortOptions[state].second
+internal class SortFilter(name: String, private val pairs: Array<Pair<String, String>>) : Filter.Select<String>(name, pairs.map { it.first }.toTypedArray()) {
+    val selected get() = pairs[state].second
 }
 
-// searchSeries sortBy enum: relevance | popularity | rating
-private val sortOptions = listOf(
-    "الأكثر صلة" to "relevance",
-    "الأكثر شعبية" to "popularity",
-    "الأعلى تقييماً" to "rating",
+internal class TypeFilter(name: String, private val pairs: Array<Pair<String, String>>) : Filter.Select<String>(name, pairs.map { it.first }.toTypedArray()) {
+    val selected get() = pairs[state].second
+}
+
+internal class StatusFilter(name: String, private val pairs: Array<Pair<String, String>>) : Filter.Select<String>(name, pairs.map { it.first }.toTypedArray()) {
+    val selected get() = pairs[state].second
+}
+
+internal class GenreFilter(name: String, private val pairs: Array<Pair<String, String>>) : Filter.Select<String>(name, pairs.map { it.first }.toTypedArray()) {
+    val selected get() = pairs[state].second
+}
+
+internal val sortingList = arrayOf(
+    Pair("الأخيرة", "latest"),
+    Pair("الأكثر شعبية", "popular"),
 )
 
-class StatusFilter :
-    Filter.Select<String>(
-        name = "الحالة",
-        values = statusOptions.map { it.first }.toTypedArray(),
-    ) {
-    val selected get() = statusOptions[state].second
-}
-
-private val statusOptions = listOf(
-    "الكل" to "",
-    "مستمرة" to "ongoing",
-    "مكتملة" to "completed",
-    "متوقفة مؤقتاً" to "hiatus",
-    "ملغاة" to "cancelled",
+internal val typeList = arrayOf(
+    Pair("الكل", ""),
+    Pair("مانغا", "manga"),
+    Pair("مانهوا", "manhwa"),
+    Pair("مانهوا صيني", "manhua"),
 )
 
-class TypeFilter :
-    Filter.Select<String>(
-        name = "النوع",
-        values = typeOptions.map { it.first }.toTypedArray(),
-    ) {
-    val selected get() = typeOptions[state].second
-}
-
-private val typeOptions = listOf(
-    "الكل" to "",
-    "مانجا" to "manga",
-    "مانهوا" to "manhwa",
-    "مانهوا صينية" to "manhua",
-    "ويب تون" to "webtoon",
-    "كوميك" to "comic",
+internal val statusList = arrayOf(
+    Pair("الكل", ""),
+    Pair("مستمر", "ongoing"),
+    Pair("مكتمل", "completed"),
 )
 
-/**
- * Genres are fetched from `content.getGenres` (fetchFilterData), curated to
- * the entries that actually tag series (the raw table carries ~450 rows,
- * many scraped junk with zero series). The values carried here are the
- * Arabic slugs the `filters.genres` array expects. Ids do NOT filter.
- */
-class GenreFilter(genres: List<Pair<String, String>>) :
-    Filter.Group<TriStateFilter>(
-        name = "التصنيفات",
-        state = genres.map { (label, slug) -> TriStateFilter(label, slug) },
-    ) {
-    val included get() = state.filter { it.isIncluded() }.map { it.value }
-}
-
-internal fun getFilterListInternal(genres: List<Pair<String, String>>?): FilterList = FilterList(
-    SortFilter(),
-    StatusFilter(),
-    TypeFilter(),
-    if (genres != null) {
-        GenreFilter(genres)
-    } else {
-        Filter.Header("اضغط «إعادة تعيين» لتحميل التصنيفات")
-    },
+internal val genreFilterList = arrayOf(
+    Pair("الكل", ""),
+    Pair("أكشن", "action"),
+    Pair("مغامرة", "adventure"),
+    Pair("كوميديا", "comedy"),
+    Pair("دراما", "drama"),
+    Pair("خيال", "fantasy"),
+    Pair("رعب", "horror"),
+    Pair("رومانسي", "romance"),
+    Pair("شونين", "shounen"),
+    Pair("سينين", "seinen"),
+    Pair("مدرسي", "school"),
+    Pair("خارق للطبيعة", "supernatural"),
+    Pair("تاريخي", "historical"),
+    Pair("إيسيكاي", "isekai"),
+    Pair("تناسخ", "reincarnation"),
+    Pair("نفسي", "psychological"),
+    Pair("تشويق", "suspense"),
+    Pair("خيال حضري", "urban-fantasy"),
+    Pair("الفنون القتالية", "martial-arts"),
+    Pair("سفر عبر الزمن", "time-travel"),
+    Pair("غموض", "mystery"),
+    Pair("حائز على جوائز", "award-winning"),
+    Pair("شريرة", "villainess"),
+    Pair("خيال علمي", "sci-fi"),
+    Pair("بقاء", "survival"),
+    Pair("شريحة من الحياة", "slice-of-life"),
 )
