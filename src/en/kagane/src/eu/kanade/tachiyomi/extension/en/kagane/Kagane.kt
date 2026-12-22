@@ -214,11 +214,12 @@ abstract class Kagane :
 
     // Skips the token refresh on a real Cloudflare challenge page; the
     // app's interceptor owns solving those.
-    private fun Response.isCloudflareChallenge(): Boolean =
-        header("cf-mitigated") == "challenge" ||
-            ((code == 403 || code == 503) &&
+    private fun Response.isCloudflareChallenge(): Boolean = header("cf-mitigated") == "challenge" ||
+        (
+            (code == 403 || code == 503) &&
                 runCatching { peekBody(4096).string() }.getOrNull()
-                    ?.contains("challenge-platform") == true)
+                    ?.contains("challenge-platform") == true
+            )
 
     // Cloudflare challenge detection uses the strict core implementation
     // (keiyoushi.cloudflare.isCloudflareChallenge): cf-mitigated, or 403/503
@@ -969,8 +970,6 @@ abstract class Kagane :
     }
 }
 
-private fun android.content.SharedPreferences.getStringSafe(key: String, def: String): String? =
-    runCatching { getString(key, def) }.getOrNull()
+private fun android.content.SharedPreferences.getStringSafe(key: String, def: String): String? = runCatching { getString(key, def) }.getOrNull()
 
-private fun android.content.SharedPreferences.getStringSetSafe(key: String, def: Set<String>): Set<String> =
-    runCatching { getStringSet(key, def) }.getOrNull() ?: def
+private fun android.content.SharedPreferences.getStringSetSafe(key: String, def: Set<String>): Set<String> = runCatching { getStringSet(key, def) }.getOrNull() ?: def

@@ -65,11 +65,12 @@ abstract class Comix :
 
     // A managed challenge must fall through to the app's WebView flow; the
     // retry loop skips it instead of burning rounds on a challenge page.
-    private fun Response.isCloudflareChallenge(): Boolean =
-        header("cf-mitigated") == "challenge" ||
-            ((code == 403 || code == 503) &&
+    private fun Response.isCloudflareChallenge(): Boolean = header("cf-mitigated") == "challenge" ||
+        (
+            (code == 403 || code == 503) &&
                 runCatching { peekBody(4096).string() }.getOrNull()
-                    ?.contains("challenge-platform") == true)
+                    ?.contains("challenge-platform") == true
+            )
 
     // API-specific headers (JSON + XHR). Used only for /api/v1/ calls
     private val apiHeaders by lazy {
@@ -439,11 +440,9 @@ abstract class Comix :
         return mangaListRequest(page, sortBy = "follows_total", query = null)
     }
 
-
     // =============================== Latest ==============================
 
     private fun latestUpdatesRequest(page: Int): Request = mangaListRequest(page, sortBy = "chapter_updated_at", query = null)
-
 
     // =============================== Search ==============================
 
@@ -486,7 +485,6 @@ abstract class Comix :
             yearTo = yearTo,
         )
     }
-
 
     // ============================== Details ==============================
 

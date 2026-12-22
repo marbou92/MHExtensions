@@ -303,15 +303,17 @@ class ChapterDto(
             if (useSourceChapterNumber) {
                 this.number = number.toDouble()
             }
-            scanlators = listOfNotNull(buildString {
-                append(groups.joinToString(", ") { it.title })
+            scanlators = listOfNotNull(
+                buildString {
+                    append(groups.joinToString(", ") { it.title })
 
-                // Extract group tags in chapter title
-                CHAPTER_GROUP_REGEX.matchEntire(METADATA_REGEX.replace(title.trim(), ""))?.let { match ->
-                    val groupTag = match.groups[1]?.value ?: match.groups[2]?.value
-                    groupTag?.let { append(" ($it)") }
-                }
-            }.takeIf { it.isNotBlank() })
+                    // Extract group tags in chapter title
+                    CHAPTER_GROUP_REGEX.matchEntire(METADATA_REGEX.replace(title.trim(), ""))?.let { match ->
+                        val groupTag = match.groups[1]?.value ?: match.groups[2]?.value
+                        groupTag?.let { append(" ($it)") }
+                    }
+                }.takeIf { it.isNotBlank() },
+            )
         }
 
         private fun buildChapterName(mode: String = "optional"): String {
