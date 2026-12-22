@@ -1,17 +1,18 @@
 package eu.kanade.tachiyomi.multisrc.mangathemesia
 
 import android.util.Base64
-import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.lib.i18n.Intl
+import keiyoushi.network.Fetch
+import keiyoushi.network.fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.string
@@ -28,6 +29,7 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -58,18 +60,22 @@ abstract class MangaThemesia : KeiSource() {
     open val projectPageString = "/project"
 
     // Popular (Search with popular order and nothing else)
-    override suspend fun getPopularManga(page: Int) = getSearchMangaList(page, "", popularFilter)
+    override suspend fun getPopularMangaList(page: Int) = getSearchMangaList(page, "", popularFilter)
 
     // Latest (Search with update order and nothing else)
-    override suspend fun getLatestUpdates(page: Int) = getSearchMangaList(page, "", latestFilter)
+    override suspend fun getLatestMangaList(page: Int) = getSearchMangaList(page, "", latestFilter)
 
     // Search
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.host != baseUrl.toHttpUrl().host) return null
-        return getMangaDetails(
-            SManga.create()
-                .apply { this.url = url.encodedPath },
-        ).takeIf { it.title.isNotEmpty() }
+        val page = client.get(url.newBuilder().query(null).fragment(null).build(), Fetch.DOCUMENT).asJsoup()
+        // A chapter page links to its series
+        val document = page.selectFirst(".allc a[href]")
+            ?.let { client.get(it.absUrl("href"), Fetch.DOCUMENT.from(page.location())).asJsoup() }
+            ?: page
+        // Other pages, like the home page, have no series title
+        document.selectFirst(seriesDetailsSelector)?.selectFirst(seriesTitleSelector) ?: return null
+        return mangaDetailsParse(document).apply { initialized = true }
     }
 
     open fun searchMangaUrl(page: Int, query: String) = baseUrl.toHttpUrl().newBuilder().apply {
@@ -121,7 +127,7 @@ abstract class MangaThemesia : KeiSource() {
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = searchMangaUrl(page, query, filters)
-        return searchMangaParse(client.get(url.build()).asJsoup())
+        return searchMangaParse(client.get(url.build(), Fetch.DOCUMENT).asJsoup())
     }
 
     open fun searchMangaParse(document: Document): MangasPage {
@@ -139,7 +145,7 @@ abstract class MangaThemesia : KeiSource() {
     protected open fun searchMangaSelector() = ".utao .uta .imgu, .listupd .bs .bsx, .listo .bs .bsx"
 
     protected open fun searchMangaFromElement(element: Element) = SManga.create().apply {
-        thumbnail_url = element.select("img").imgAttr()
+        thumbnailUrl = element.select("img").imgAttr()
         title = element.select("a").attr("title")
         setUrlWithoutDomain(element.select("a").attr("href"))
     }
@@ -148,13 +154,13 @@ abstract class MangaThemesia : KeiSource() {
 
     // Related
     override val supportsRelatedMangas = true
-    override suspend fun fetchRelatedMangaList(manga: SManga) = searchMangaParse(
-        client.get(getMangaUrl(manga)).asJsoup(),
+    override suspend fun getRelatedMangaList(manga: SManga) = searchMangaParse(
+        client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup(),
     ).mangas.filterNot { it.title.isEmpty() }
 
     // Manga details + Chapters
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -164,13 +170,13 @@ abstract class MangaThemesia : KeiSource() {
 
         return if (sendViewCount && postId != null) {
             sendView(postId)
-            val doc = client.get(getMangaUrl(manga)).asJsoup()
+            val doc = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
             SMangaUpdate(
                 mangaDetailsParse(doc).apply { memo = manga.memo },
                 chapterListParse(doc),
             )
         } else {
-            val doc = client.get(getMangaUrl(manga)).asJsoup()
+            val doc = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
             val postId = doc.postId()
             sendView(postId)
             SMangaUpdate(
@@ -271,7 +277,7 @@ abstract class MangaThemesia : KeiSource() {
 
     open val altNamePrefix = "${intl["alt_names_heading"]} "
 
-    open suspend fun getMangaDetails(manga: SManga) = mangaDetailsParse(client.get(getMangaUrl(manga)).asJsoup())
+    open suspend fun getMangaDetails(manga: SManga) = mangaDetailsParse(client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup())
 
     protected open fun mangaDetailsParse(document: Document) = SManga.create().apply {
         setUrlWithoutDomain(document.location())
@@ -289,7 +295,7 @@ abstract class MangaThemesia : KeiSource() {
             val genres = seriesDetails.select(seriesGenreSelector).map { it.text() }.toMutableList()
             // Add series type (manga/manhwa/manhua/other) to genre
             seriesDetails.selectFirst(seriesTypeSelector)?.ownText().takeIf { it.isNullOrBlank().not() }?.let { genres.add(it) }
-            genre = genres.map { genre ->
+            this.genres = genres.map { genre ->
                 genre.lowercase(Locale.forLanguageTag(lang)).replaceFirstChar { char ->
                     if (char.isLowerCase()) {
                         char.titlecase(Locale.forLanguageTag(lang))
@@ -298,17 +304,17 @@ abstract class MangaThemesia : KeiSource() {
                     }
                 }
             }
-                .joinToString { it.trim() }
+                .map { it.trim() }
 
             status = seriesDetails.selectFirst(seriesStatusSelector)?.text().parseStatus()
-            thumbnail_url = seriesDetails.select(seriesThumbnailSelector).imgAttr()
+            thumbnailUrl = seriesDetails.select(seriesThumbnailSelector).imgAttr()
         }
     }
 
     protected fun String?.removeEmptyPlaceholder(): String? = if (this.isNullOrBlank() || (this == "-") || (this == "N/A") || (this == "n/a") || (this == "Unknown")) null else this
 
-    open fun String?.parseStatus(): Int = when {
-        this == null -> SManga.UNKNOWN
+    open fun String?.parseStatus(): SManga.Status = when {
+        this == null -> SManga.Status.UNKNOWN
 
         listOf(
             "مستمرة", "en curso", "ongoing", "on going", "new season", "mass released", "ativo", "en cours", "en cours de publication",
@@ -316,21 +322,21 @@ abstract class MangaThemesia : KeiSource() {
             "in corso", "güncel", "berjalan", "продолжается", "updating", "lançando", "in arrivo",
             "emision", "en emision", "مستمر", "curso", "en marcha", "publicandose", "publicando",
             "连载中", "devam etmekte", "連載中",
-        ).any { this.contains(it, ignoreCase = true) } -> SManga.ONGOING
+        ).any { this.contains(it, ignoreCase = true) } -> SManga.Status.ONGOING
 
         listOf(
             "completed", "completo", "complété", "fini", "achevé", "terminé", "tamamlandı", "đã hoàn thành",
             "hoàn thành", "مكتملة", "завершено", "finished", "finalizad", "completata", "one-shot",
             "bitti", "tamat", "completado", "concluído", "完結", "concluido", "已完结", "bitmiş",
-        ).any { this.contains(it, ignoreCase = true) } -> SManga.COMPLETED
+        ).any { this.contains(it, ignoreCase = true) } -> SManga.Status.COMPLETED
 
         listOf("canceled", "cancelled", "cancelado", "cancellato", "cancelados", "dropped", "discontinued", "abandonné")
-            .any { this.contains(it, ignoreCase = true) } -> SManga.CANCELLED
+            .any { this.contains(it, ignoreCase = true) } -> SManga.Status.CANCELLED
 
         listOf("hiatus", "on hold", "season end", "pausado", "en espera", "en pause", "en attente", "hiato")
-            .any { this.contains(it, ignoreCase = true) } -> SManga.ON_HIATUS
+            .any { this.contains(it, ignoreCase = true) } -> SManga.Status.ON_HIATUS
 
-        else -> SManga.UNKNOWN
+        else -> SManga.Status.UNKNOWN
     }
 
     // Chapter list
@@ -341,11 +347,11 @@ abstract class MangaThemesia : KeiSource() {
 
         // Add timestamp to latest chapter, taken from "Updated On".
         // So source which not provide chapter timestamp will have at least one
-        if (chapters.isNotEmpty() && chapters.first().date_upload == 0L) {
+        if (chapters.isNotEmpty() && chapters.first().dateUpload == 0L) {
             val date = document
                 .select(".listinfo time[itemprop=dateModified], .fmed:contains(update) time, span:contains(update) time")
                 .attr("datetime")
-            if (date.isNotEmpty()) chapters.first().date_upload = parseUpdatedOnDate(date)
+            if (date.isNotEmpty()) chapters.first().dateUpload = parseUpdatedOnDate(date)
         }
 
         return chapters
@@ -357,7 +363,7 @@ abstract class MangaThemesia : KeiSource() {
         val urlElements = element.select("a")
         setUrlWithoutDomain(urlElements.attr("href"))
         name = element.select(".lch a, .chapternum").text().ifBlank { urlElements.first()!!.text() }
-        date_upload = element.selectFirst(".chapterdate")?.text().parseChapterDate()
+        dateUpload = element.selectFirst(".chapterdate")?.text().parseChapterDate()
     }
 
     protected open fun String?.parseChapterDate() = dateFormat.tryParseDate(this).takeIf { it != 0L }
@@ -367,7 +373,7 @@ abstract class MangaThemesia : KeiSource() {
     open val pageSelector = "div#readerarea img"
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val doc = client.get(getChapterUrl(chapter)).asJsoup()
+        val doc = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
         sendView(doc.postId())
         return pageListParse(doc)
     }
@@ -412,7 +418,12 @@ abstract class MangaThemesia : KeiSource() {
             .add("post_id", postId)
             .build()
 
-        val request = POST("$baseUrl/wp-admin/admin-ajax.php", headers, formBody)
+        val request = Request.Builder()
+            .url("$baseUrl/wp-admin/admin-ajax.php")
+            .headers(headers)
+            .post(formBody)
+            .fetch(Fetch.XHR)
+            .build()
 
         client.newCall(request).enqueue(
             object : Callback {
@@ -534,7 +545,7 @@ abstract class MangaThemesia : KeiSource() {
     override val supportsFilterFetching = true
 
     override suspend fun fetchFilterData() = parseGenres(
-        client.get("$baseUrl/$mangaUrlDirectory").asJsoup(),
+        client.get("$baseUrl/$mangaUrlDirectory", Fetch.DOCUMENT).asJsoup(),
     ).toJsonElement()
 
     override fun getFilterList(data: JsonElement?): FilterList {

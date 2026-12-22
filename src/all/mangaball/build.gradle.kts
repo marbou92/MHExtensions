@@ -14,7 +14,6 @@ keiyoushi {
     name = "MangaBall"
     versionCode = 14
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     languages.forEach { langCode ->
         source {

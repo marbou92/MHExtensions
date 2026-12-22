@@ -5,6 +5,10 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 
 /**
  * Returns the [SharedPreferences] associated with current source id
+ * after running [migration] on it. Replaces reaching into `Injekt` for the preferences.
+ *
+ * [migration] runs on every call, so it must be idempotent; use it to move or drop old keys.
+ * [getPreferencesLazy] runs it once.
  */
 inline fun HttpSource.getPreferences(
     migration: SharedPreferences.() -> Unit = { },
@@ -12,6 +16,7 @@ inline fun HttpSource.getPreferences(
 
 /**
  * Lazily returns the [SharedPreferences] associated with current source id
+ * (see [HttpSource.getPreferences]); [migration] runs once, on first access.
  */
 inline fun HttpSource.getPreferencesLazy(
     crossinline migration: SharedPreferences.() -> Unit = { },
@@ -19,27 +24,6 @@ inline fun HttpSource.getPreferencesLazy(
 
 /**
  * Returns the [SharedPreferences] associated with passed source id
+ * (the private `source_<sourceId>` file). For code without an [HttpSource] receiver.
  */
 fun getPreferences(sourceId: Long): SharedPreferences = applicationContext.getSharedPreferences("source_$sourceId", 0x0000)
-
-// ---------------------------------------------------------------------------
-// Type-safe reads
-//
-// Per-source preference files (`source_<id>.xml`) survive extension updates.
-// When an older version stored a value under a different type (e.g. a
-// StringSet written by a MultiSelectListPreference that a newer version
-// reads back as a String), the raw getters throw ClassCastException and crash
-// the app on the spot. These wrappers degrade to the default instead.
-// ---------------------------------------------------------------------------
-
-fun SharedPreferences.getStringSafe(key: String, defValue: String?): String? = try {
-    getString(key, defValue)
-} catch (_: ClassCastException) {
-    defValue
-}
-
-fun SharedPreferences.getStringSetSafe(key: String, defValue: Set<String>): Set<String> = try {
-    getStringSet(key, defValue) ?: defValue
-} catch (_: ClassCastException) {
-    defValue
-}

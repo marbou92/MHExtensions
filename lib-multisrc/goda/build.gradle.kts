@@ -3,6 +3,5 @@ plugins {
 }
 
 keiyoushi {
-    baseVersionCode = 3
-    libVersion = "1.4"
+    baseVersionCode = 4
 }

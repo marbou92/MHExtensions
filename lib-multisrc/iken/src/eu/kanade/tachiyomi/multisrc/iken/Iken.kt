@@ -3,26 +3,26 @@ package eu.kanade.tachiyomi.multisrc.iken
 import android.content.SharedPreferences
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
-import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.lib.i18n.Intl
+import keiyoushi.network.Fetch
+import keiyoushi.network.fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.int
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.string
 import keiyoushi.utils.toJsonRequestBody
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
@@ -30,6 +30,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.internal.closeQuietly
 import java.io.IOException
@@ -75,6 +76,7 @@ abstract class Iken :
      * using the novel ids from `api/posts`.
      */
     protected open val hideNovelsListedAsComics = false
+    protected open val chapterPagesFromHtml = false
 
     // ============================== Popular ==============================
 
@@ -83,7 +85,7 @@ abstract class Iken :
         FilterList(SortFilter("", sortFilterKey, sortOptions, sortOptions[1].second))
     }
 
-    override suspend fun getPopularManga(page: Int) = getSearchMangaList(page, "", popularFilter)
+    override suspend fun getPopularMangaList(page: Int) = getSearchMangaList(page, "", popularFilter)
 
     // ============================== Latest ===============================
 
@@ -92,7 +94,7 @@ abstract class Iken :
         FilterList(SortFilter("", sortFilterKey, sortOptions))
     }
 
-    override suspend fun getLatestUpdates(page: Int) = getSearchMangaList(page, "", latestFilter)
+    override suspend fun getLatestMangaList(page: Int) = getSearchMangaList(page, "", latestFilter)
 
     // ============================== Search ===============================
 
@@ -114,7 +116,7 @@ abstract class Iken :
             val pageUrl = url.newBuilder()
                 .addQueryParameter("page", (page + skipped).toString())
                 .build()
-            val mangasPage = parseSearchMangaList(client.get(pageUrl))
+            val mangasPage = parseSearchMangaList(client.get(pageUrl, Fetch.XHR))
             if (mangasPage.mangas.isNotEmpty() || !mangasPage.hasNextPage) {
                 if (mangasPage.hasNextPage && skipped > 0) skippedPages[key] = skipped else skippedPages.remove(key)
                 return mangasPage
@@ -148,7 +150,7 @@ abstract class Iken :
                         .addQueryParameter("page", page++.toString())
                         .addQueryParameter("perPage", "100")
                         .build()
-                    val data = client.get(url).parseAs<PostsResponse>()
+                    val data = client.get(url, Fetch.XHR).parseAs<PostsResponse>()
                     data.novelPosts.mapTo(this) { it.id }
                 } while (data.novelPosts.isNotEmpty() && size < data.novelTotalCount)
             }.also {
@@ -207,7 +209,7 @@ abstract class Iken :
 
     protected open val genreFilterKey: String = "genreIds"
 
-    override suspend fun fetchFilterData(): JsonElement = client.get("$apiUrl/api/genres").parseAs<JsonElement>()
+    override suspend fun fetchFilterData(): JsonElement = client.get("$apiUrl/api/genres", Fetch.XHR).parseAs<JsonElement>()
 
     override fun getFilterList(data: JsonElement?): FilterList {
         val genresList = data?.let {
@@ -246,7 +248,7 @@ abstract class Iken :
             .addQueryParameter("postSlug", slug)
             .build()
 
-        val response = client.get(mangaUrl)
+        val response = client.get(mangaUrl, Fetch.DOCUMENT)
         val data = response.parseAs<MangaDto>()
         if (data.post.isNovel) throw IOException("Novels are unsupported")
         updateViews(data.post.id)
@@ -277,68 +279,52 @@ abstract class Iken :
         get() = preferences.getBoolean(USE_CHAPTERS_API_PREF_KEY, false)
         set(value) = preferences.edit().putBoolean(USE_CHAPTERS_API_PREF_KEY, value).apply()
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
+    ): SMangaUpdate {
         val slug = manga.url.substringBeforeLast("#")
         val id = manga.url.substringAfterLast("#")
 
-        if (useChaptersApi) {
-            var mangaChapters: List<SChapter> = emptyList()
+        val details = if (fetchDetails || !useChaptersApi) getMangaDetails(slug) else null
 
-            val mangaDeferred = async {
-                if (fetchDetails) {
-                    val details = getMangaDetails(slug)
-                    mangaChapters = details.post.chapters.getVisible(slug)
-                    details.post.toSManga()
-                } else {
-                    manga
-                }
-            }
-            val chaptersDeferred = async {
-                if (fetchChapters) {
-                    val response = client.get("$apiUrl/api/chapters?postId=$id")
-                    val chapterData = response.parseAs<ChapterDto>().post
-                    chapterData.chapters.getVisible(slug)
+        // Switch to chapters endpoint if mismatch detected
+        val total = details?.totalChapterCount
+        if (!useChaptersApi && details != null && total != null && total > details.post.chapters.size) useChaptersApi = true
+        val chaptersApi = useChaptersApi
+
+        return SMangaUpdate(
+            manga = { details?.post?.toSManga() ?: manga },
+            chapters = {
+                if (!chaptersApi) {
+                    details!!.post.chapters.getVisible(slug)
+                } else if (fetchChapters) {
+                    val response = client.get("$apiUrl/api/chapters?postId=$id", Fetch.XHR)
+                    val chaptersResult = response.parseAs<ChapterDto>().post.chapters.getVisible(slug)
+                    val mangaChapters = details?.post?.chapters?.getVisible(slug).orEmpty()
+                    // Revert to manga object chapters just in case
+                    if (chaptersResult.size <= mangaChapters.size) {
+                        useChaptersApi = false
+                        mangaChapters
+                    } else {
+                        chaptersResult
+                    }
                 } else {
                     chapters
                 }
-            }
-            val updatedManga = mangaDeferred.await()
-            val chaptersResult = chaptersDeferred.await()
-            // Revert to manga object chapters just in case
-            val updatedChapters = if (chaptersResult.size <= mangaChapters.size) {
-                useChaptersApi = false
-                mangaChapters
-            } else {
-                chaptersResult
-            }
-            SMangaUpdate(updatedManga, updatedChapters)
-        } else {
-            val details = getMangaDetails(slug)
-            val updatedManga = details.post.toSManga()
-
-            // Switch to chapters endpoint if mismatch detected
-            if (!useChaptersApi && details.totalChapterCount?.let { it > details.post.chapters.size } ?: false) {
-                useChaptersApi = true
-                fetchMangaUpdate(updatedManga, chapters, fetchDetails, fetchChapters)
-            } else {
-                val updatedChapters = details.post.chapters.getVisible(slug)
-                SMangaUpdate(updatedManga, updatedChapters)
-            }
-        }
+            },
+        )
     }
 
     // ========================= Related Manga =========================
 
     override val supportsRelatedMangas get() = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
         val id = manga.url.substringAfterLast("#")
-        val response = client.get("$apiUrl/api/recommendations?postId=$id&limit=25")
+        val response = client.get("$apiUrl/api/recommendations?postId=$id&limit=25", Fetch.XHR)
 
         return response.parseAs<RelatedMangaDto>().recommendations.filterNot {
             it.isNovel
@@ -355,7 +341,14 @@ abstract class Iken :
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val id = chapter.memo["id"]?.int ?: throw Exception("Refresh Chapter List")
-        val response = client.get("$apiUrl/api/chapter?chapterId=$id")
+        if (chapterPagesFromHtml) {
+            val urls = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
+                .select("img[data-reader-page-image], .comic-images-wrapper img")
+                .map { it.absUrl("src") }
+            updateViews(null, id)
+            return urls.mapIndexed { idx, url -> Page(idx, imageUrl = url) }
+        }
+        val response = client.get("$apiUrl/api/chapter?chapterId=$id", Fetch.XHR)
 
         val data = response.parseAs<PageResponse>().chapter
 
@@ -398,11 +391,12 @@ abstract class Iken :
         if (!sendUpdateViews || (postId ?: chapterId) == null) return
 
         client.newCall(
-            POST(
-                "$apiUrl/api/analytics/updateViews",
-                headers,
-                ViewQuery(postId, chapterId).toJsonRequestBody(),
-            ),
+            Request.Builder()
+                .url("$apiUrl/api/analytics/updateViews")
+                .headers(headers)
+                .post(ViewQuery(postId, chapterId).toJsonRequestBody())
+                .fetch(Fetch.XHR)
+                .build(),
         ).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) = Unit
             override fun onResponse(call: Call, response: Response) {

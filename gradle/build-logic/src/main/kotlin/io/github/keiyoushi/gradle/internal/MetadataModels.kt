@@ -7,6 +7,8 @@ internal data class ResolvedSource(val name: String, val lang: String, val id: L
 
 @Serializable
 internal data class ExtensionMetadata(
+    val module: String,
+    val theme: String?,
     val packageName: String,
     val name: String,
     val versionCode: Int,
@@ -14,6 +16,7 @@ internal data class ExtensionMetadata(
     val extensionLib: String,
     val contentWarning: Int,
     val sources: List<SourceMetadata>,
+    val contentHash: String,
 )
 
 @Serializable

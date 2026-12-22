@@ -22,7 +22,6 @@ keiyoushi {
     name = "MangaFire"
     versionCode = 8
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.4"
 
     languages.forEach { langCode ->
         source {

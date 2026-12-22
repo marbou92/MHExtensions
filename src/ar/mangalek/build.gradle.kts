@@ -8,7 +8,6 @@ keiyoushi {
     name = "Mangalek"
     versionCode = 6
     contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
     theme = "madara"
 
     source {

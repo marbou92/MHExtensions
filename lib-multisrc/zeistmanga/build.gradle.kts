@@ -2,7 +2,14 @@ plugins {
     alias(kei.plugins.multisrc)
 }
 
+dependencies {
+    api(project(":lib:i18n"))
+}
+
 keiyoushi {
-    baseVersionCode = 13
-    libVersion = "1.4"
+    baseVersionCode = 20
+
+    deeplink {
+        path("/..*/..*/..*.html")
+    }
 }

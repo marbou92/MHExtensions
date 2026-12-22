@@ -8,7 +8,6 @@ keiyoushi {
     name = "ManhuaRMTL"
     versionCode = 66
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
     theme = "madara"
 
     source {

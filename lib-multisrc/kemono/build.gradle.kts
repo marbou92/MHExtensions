@@ -2,11 +2,14 @@ plugins {
     alias(kei.plugins.multisrc)
 }
 
-dependencies {
-    compileOnlyApi("com.squareup.okhttp3:okhttp-brotli:5.0.0-alpha.11")
+keiyoushi {
+    baseVersionCode = 6
+
+    deeplink {
+        path("/..*/user/..*")
+    }
 }
 
-keiyoushi {
-    baseVersionCode = 24
-    libVersion = "1.4"
+dependencies {
+    implementation("com.github.gpanther:java-nat-sort:natural-comparator-1.1")
 }

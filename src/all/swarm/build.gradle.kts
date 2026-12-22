@@ -13,7 +13,6 @@ keiyoushi {
     name = "Swarm"
     versionCode = 9
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.4"
 
     languages.forEach { langCode ->
         source {

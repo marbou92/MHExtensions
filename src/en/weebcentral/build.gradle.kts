@@ -8,7 +8,6 @@ keiyoushi {
     name = "WeebCentral"
     versionCode = 3
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.4"
 
     source {
         lang = "en"

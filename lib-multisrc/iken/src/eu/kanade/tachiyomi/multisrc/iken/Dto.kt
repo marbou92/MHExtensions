@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.multisrc.iken
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
@@ -83,11 +83,11 @@ class Manga(
     fun toSManga() = SManga.create().apply {
         url = "$slug#$id"
         title = postTitle
-        thumbnail_url = featuredImage
+        thumbnailUrl = featuredImage
         author = this@Manga.author?.takeUnless { it.isEmpty() }
         artist = this@Manga.artist?.takeUnless { it.isEmpty() }
         description = getDescription(postContent)
-        genre = getGenres()
+        genres = getGenres()
         status = getStatus()
         memo = buildJsonObject {
             put("id", id)
@@ -107,10 +107,10 @@ class Manga(
     }.trim()
 
     private fun getStatus() = when (seriesStatus) {
-        "ONGOING", "COMING_SOON", "MASS_RELEASED" -> SManga.ONGOING
-        "COMPLETED" -> SManga.COMPLETED
-        "CANCELLED", "DROPPED" -> SManga.CANCELLED
-        else -> SManga.UNKNOWN
+        "ONGOING", "COMING_SOON", "MASS_RELEASED" -> SManga.Status.ONGOING
+        "COMPLETED" -> SManga.Status.COMPLETED
+        "CANCELLED", "DROPPED" -> SManga.Status.CANCELLED
+        else -> SManga.Status.UNKNOWN
     }
 
     private fun getGenres() = buildList {
@@ -121,7 +121,7 @@ class Manga(
             else -> {}
         }
         genres.forEach { add(it.name) }
-    }.distinct().joinToString()
+    }.distinct()
 }
 
 @Serializable
@@ -147,6 +147,7 @@ class Chapter(
     private val mangaPost: MangaPostDto? = null,
     private val price: Int? = 0,
     private val chapterPurchased: Boolean? = false,
+    private val featuredImage: String?,
 ) {
 
     fun isLocked() = (isLocked == true) || (isTimeLocked == true) || (chapterPurchased == false && price != 0)
@@ -156,8 +157,9 @@ class Chapter(
         val suffix = if (!title.isNullOrBlank()) " - $title" else ""
         val seriesSlug = (mangaSlug ?: mangaPost?.slug)!!
         url = "/series/$seriesSlug/$slug#$id"
-        name = "${prefix}Chapter $number$suffix"
-        date_upload = Instant.parseOrNull(createdAt)?.toEpochMilliseconds() ?: 0L
+        name = "${prefix}Chapter ${this@Chapter.number}$suffix"
+        dateUpload = Instant.parseOrNull(createdAt)?.toEpochMilliseconds() ?: 0L
+        thumbnail = featuredImage?.takeUnless { it.isEmpty() }?.let { SChapter.Thumbnail(it) }
         memo = buildJsonObject {
             put("seriesSlug", seriesSlug)
             put("slug", slug)

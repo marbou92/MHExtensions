@@ -2,15 +2,16 @@ package eu.kanade.tachiyomi.multisrc.mangahub
 
 import android.util.Base64
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import keiyoushi.network.Fetch
 import keiyoushi.network.addCookie
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.GraphQLException
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.get
@@ -51,7 +52,6 @@ abstract class MangaHub : KeiSource() {
 
     abstract val mangaSource: String
 
-    private val baseApiUrl get() = "https://api.mghcdn.com"
     private val baseCdnUrl get() = "https://imgx.mghcdn.com"
     private val baseThumbCdnUrl get() = "https://thumb.mghcdn.com"
 
@@ -67,20 +67,11 @@ abstract class MangaHub : KeiSource() {
     private val apiErrorRegex = Regex("""rate\s*limit|api\s*key\s*(?:invalid)?|encryption(?:\s*error)?""", RegexOption.IGNORE_CASE)
 
     override fun Headers.Builder.configureHeaders() = this
-        .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9")
         .set("Accept-Language", "en-US,en;q=0.5")
         .set("DNT", "1")
-        .set("Sec-Fetch-Dest", "document")
-        .set("Sec-Fetch-Mode", "navigate")
-        .set("Sec-Fetch-Site", "same-origin")
-        .set("Upgrade-Insecure-Requests", "1")
 
     private val apiHeaders get() = headersBuilder()
         .set("Accept", "application/json")
-        .set("Sec-Fetch-Dest", "empty")
-        .set("Sec-Fetch-Mode", "cors")
-        .set("Sec-Fetch-Site", "cross-site")
-        .removeAll("Upgrade-Insecure-Requests")
 
     private suspend inline fun <reified T> fetchGraphQL(
         query: String,
@@ -116,7 +107,7 @@ abstract class MangaHub : KeiSource() {
             .set("x-mhub-access", apiKey)
             .build()
 
-        return client.post("$baseApiUrl/graphql", requestHeaders, body)
+        return client.post("$baseUrl/graphql", requestHeaders, Fetch.XHR, body)
     }
 
     private val refreshMutex = Mutex()
@@ -136,7 +127,7 @@ abstract class MangaHub : KeiSource() {
 
         for (i in 1..2) {
             val query = if (i == 1) "?reloadKey=1" else ""
-            val response = noRedirectClient.get("$url$query", refreshHeaders, ensureSuccess = false)
+            val response = noRedirectClient.get("$url$query", refreshHeaders, Fetch.DOCUMENT, ensureSuccess = false)
             val returnedKey = response.headers("Set-Cookie")
                 .firstNotNullOfOrNull { apiRegex.find(it)?.groupValues?.get(1) }
             response.close()
@@ -148,9 +139,9 @@ abstract class MangaHub : KeiSource() {
         }
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getMangaList(page, order = "POPULAR")
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getMangaList(page, order = "POPULAR")
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getMangaList(page, order = "LATEST")
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getMangaList(page, order = "LATEST")
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val order = filters.firstInstanceOrNull<OrderFilter>()?.selected ?: "POPULAR"
@@ -176,7 +167,7 @@ abstract class MangaHub : KeiSource() {
             SManga.create().apply {
                 url = "/manga/${it.slug}"
                 title = it.title
-                thumbnail_url = it.image?.takeIf(String::isNotBlank)?.let { image -> "$baseThumbCdnUrl/$image" }
+                thumbnailUrl = it.image?.takeIf(String::isNotBlank)?.let { image -> "$baseThumbCdnUrl/$image" }
             }
         }
 
@@ -206,12 +197,11 @@ abstract class MangaHub : KeiSource() {
     // Story genres, not the API's tag groups
     private val relatedGenreGroups = setOf("Genre", "Theme", null)
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
-        val mangaGenres = manga.genre
-            ?.split(",")
-            ?.map { it.trim().lowercase() }
-            ?.toSet()
-            ?: return emptyList()
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
+        val mangaGenres = manga.genres
+            .map { it.trim().lowercase() }
+            .toSet()
+            .ifEmpty { return emptyList() }
 
         val genre = getFilterList().firstInstanceOrNull<GenreFilter>()
             ?.genres
@@ -223,7 +213,7 @@ abstract class MangaHub : KeiSource() {
             .filterNot { it.url == manga.url }
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -245,12 +235,12 @@ abstract class MangaHub : KeiSource() {
         title = this@toSManga.title!!
         author = this@toSManga.author
         artist = this@toSManga.artist
-        genre = genres
-        thumbnail_url = image?.takeIf(String::isNotBlank)?.let { image -> "$baseThumbCdnUrl/$image" }
+        genres = this@toSManga.genres?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        thumbnailUrl = image?.takeIf(String::isNotBlank)?.let { image -> "$baseThumbCdnUrl/$image" }
         status = when (this@toSManga.status) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
 
         description = buildString {
@@ -275,8 +265,8 @@ abstract class MangaHub : KeiSource() {
 
             name = generateChapterName(it.title.trim().replace(spaceRegex, " "), numberString)
             url = "/$slug/chapter-${it.number}"
-            chapter_number = it.number
-            date_upload = Instant.tryParse(it.date)
+            chapterNumber = it.number
+            dateUpload = Instant.tryParse(it.date)
         }
     }.asReversed()
 
@@ -352,7 +342,7 @@ abstract class MangaHub : KeiSource() {
     }
 
     private suspend fun decryptPages(pages: String): String {
-        val cryptoParams = client.get("$baseUrl/api/chapter-crypto", apiHeaders.build())
+        val cryptoParams = client.get("$baseUrl/api/chapter-crypto", apiHeaders.build(), Fetch.XHR)
             .parseAs<ChapterCryptoDto>()
 
         val parts = pages.split(":")

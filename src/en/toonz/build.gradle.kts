@@ -8,7 +8,6 @@ keiyoushi {
     name = "Toonz"
     versionCode = 9
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.4"
 
     source {
         lang = "en"

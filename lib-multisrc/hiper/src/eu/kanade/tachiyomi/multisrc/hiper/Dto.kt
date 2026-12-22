@@ -1,12 +1,12 @@
 package eu.kanade.tachiyomi.multisrc.hiper
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import keiyoushi.utils.tryParse
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
-import java.text.SimpleDateFormat
-import java.util.Locale
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlin.time.Instant
 
 @Serializable
 class WrapperContent(
@@ -24,53 +24,66 @@ class MangaDto(
     val genres: List<String>? = null,
     val authors: List<String>? = null,
     val artists: List<String>? = null,
+    val type: String?,
+    val contentRating: String?,
 ) {
     fun toSManga(mangaPath: String) = SManga.create().apply {
         title = this@MangaDto.title
         description = synopsis
-        thumbnail_url = coverUrl
+        thumbnailUrl = coverUrl
         artist = artists?.joinToString()
         author = authors?.joinToString()
-        genre = genres?.joinToString()
+        genres = ((this@MangaDto.genres ?: emptyList()) + listOfNotNull(type, this@MangaDto.contentRating))
         status = when (this@MangaDto.status?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled" -> SManga.CANCELLED
-            "completed" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled" -> SManga.Status.CANCELLED
+            "completed" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
-        url = "/$mangaPath/$slug#${this@MangaDto.id}"
+        url = "/$mangaPath/$slug"
+        memo = buildJsonObject {
+            put("mangaId", id)
+        }
         initialized = true
     }
 }
 
 @Serializable
 class ChapterDto(
+    val id: Long,
     val number: Float,
     val title: String?,
     val createdAt: String,
 ) {
-    fun toSChapter(mangaPath: String) = SChapter.create().apply {
+    fun toSChapter(mangaPath: String, isDuplicate: Boolean = false) = SChapter.create().apply {
         name = buildChapterName()
-        chapter_number = number
-        date_upload = dateFormat.tryParse(createdAt)
-        url = "$mangaPath/$number"
+        chapterNumber = this@ChapterDto.number
+        dateUpload = Instant.parseOrNull(createdAt)?.toEpochMilliseconds() ?: 0L
+        url = "$mangaPath/" + (if (isDuplicate) "$id" else "${this@ChapterDto.number}")
+        memo = buildJsonObject {
+            put("chapterId", id)
+        }
     }
 
     private fun buildChapterName(): String = title?.let {
         when {
-            NUMBER_REGEX.containsMatchIn(it) -> it
+            NUMBER_REGEX.findAll(it).any { match -> match.value.toFloat() == number } -> it
             else -> "$labelNumber $it"
         }
     } ?: labelNumber
 
-    private val labelNumber: String get() = "Chapter ${number.toString().replace(".0", "")}"
+    private val labelNumber: String get() = "Chapter ${number.toString().removeSuffix(".0")}"
 
     companion object {
-        private val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT)
-        private val NUMBER_REGEX = """\d+""".toRegex()
+        private val NUMBER_REGEX = """\d+(?:\.\d+)?""".toRegex()
     }
 }
+
+@Serializable
+class GenreDto(
+    val name: String,
+)
 
 @Serializable
 class PageDto(
