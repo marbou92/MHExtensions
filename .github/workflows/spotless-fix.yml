@@ -2,6 +2,11 @@ name: Spotless Fix (temporary)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - chore/keiyoushi-rebase
+    paths:
+      - '.github/workflows/spotless-fix.yml'
 
 permissions: {}
 
