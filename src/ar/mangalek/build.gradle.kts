@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "Mangalek"
-    versionCode = 6
+    versionCode = 15
     contentWarning = ContentWarning.SAFE
     theme = "madara"
 
@@ -14,6 +14,7 @@ keiyoushi {
         lang = "ar"
         baseUrl {
             mirrors(
+                "https://mangaleknet.com",
                 "https://lekmanga.online",
                 "https://mangalik.net",
                 "https://like-manga.net",

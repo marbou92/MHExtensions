@@ -9,11 +9,13 @@ import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.multisrc.mangathemesia.MangaThemesia
-import eu.kanade.tachiyomi.network.await
+import keiyoushi.network.Fetch
+import keiyoushi.network.call
+import keiyoushi.network.fetch
 import eu.kanade.tachiyomi.source.ConfigurableSource
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.annotation.Source
 import keiyoushi.utils.getPreferences
 import keiyoushi.utils.textOrNull
@@ -72,8 +74,8 @@ abstract class Hijala :
         val pieceBitmaps = runBlocking {
             listOf(leftPieceUrl, rightPieceUrl).map { pieceUrl ->
                 async(Dispatchers.IO) {
-                    val pieceRequest = request.newBuilder().url(pieceUrl).build()
-                    client.newCall(pieceRequest).await().use { response ->
+                    val pieceRequest = request.newBuilder().url(pieceUrl).fetch(Fetch.IMAGE).build()
+                    client.call(pieceRequest, ensureSuccess = false).use { response ->
                         response.body.use { body ->
                             BitmapFactory.decodeStream(body.byteStream())
                                 ?: throw Exception("Failed to decode $pieceUrl")
@@ -170,7 +172,7 @@ abstract class Hijala :
             ?.filter(String::isNotEmpty)
             .orEmpty()
 
-        manga.genre = genreField(genres)
+        manga.genres = genreField(genres)
         manga.description = buildDescription(
             rating = rating,
             ratingCount = ratingCount,
@@ -207,14 +209,13 @@ abstract class Hijala :
     }
 
     /** Genre chips minus the blocked list. */
-    private fun genreField(genres: List<String>): String {
+    private fun genreField(genres: List<String>): List<String> {
         val blocked = blockedGenres()
         return genres
             .map(String::trim)
             .filter(String::isNotEmpty)
             .distinctBy(String::lowercase)
             .filter { it.lowercase() !in blocked }
-            .joinToString(", ")
     }
 
     private fun blockedGenres(): Set<String> = preferences.getString(PREF_BLOCKED_GENRES, "")
@@ -345,7 +346,7 @@ abstract class Hijala :
 
     /** Chapter URLs end in a numbered slug (/manga/<series>/chapter-12/). */
     private fun chapterNumberOf(chapter: SChapter): Float {
-        chapter.chapter_number.takeIf { it > 0f }?.let { return it }
+        chapter.number?.takeIf { it.isFinite() && it > 0 }?.let { return it.toFloat() }
         val slug = chapter.url.trimEnd('/').substringAfterLast('/')
         return CHAPTER_NUMBER_REGEX.find(slug)?.value?.toFloatOrNull() ?: 0f
     }

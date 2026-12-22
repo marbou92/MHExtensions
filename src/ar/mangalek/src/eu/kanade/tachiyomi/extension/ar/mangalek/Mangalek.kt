@@ -7,37 +7,36 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.multisrc.madara.Madara
 import eu.kanade.tachiyomi.source.ConfigurableSource
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
 import keiyoushi.annotation.Source
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.getPreferences
 import keiyoushi.utils.tryParseDate
+import okhttp3.OkHttpClient
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/**
- * Mangalek (mangalik.net). Madara, Arabic (مانجاليك).
- *
- * Beyond the stock Madara parse, this source ships the family's
- * Comix/MangaDot details block. The same options ProComic, MangaTime and
- * Kawaiimanga carry:
- *
- *   - an organized description: the site's own 0..5 rating rendered as the
- *     familiar ★★★★☆ row, a Type/Status/extra-info line, the synopsis, then
- *     Genres / Links / Alternative Names sections
- *   - "Show extra info" / "Show tags in genre chips" / "Blocked genres" /
- *     "Score display position" preferences driving that description
- *   - "Combine duplicate chapters" folding repeated chapter numbers into one
- *     entry (newest upload wins)
- *
- * The Madara template on mangalik.net labels its summary items in Arabic
- * (النوع = type, الحالة = status, اسماء اخرى = alternative names), so the
- * enrichment selects those labels directly; the stock `:contains(Alt)`
- * selector can't see them.
- */
+// Mangalek (mangaleknet.com). Madara, Arabic.
+//
+// Beyond the stock Madara parse, this source ships the family's
+// Comix/MangaDot details block. The same options ProComic, MangaTime and
+// Kawaiimanga carry:
+//
+//   - an organized description: the site's own 0..5 rating rendered as the
+//     familiar ★★★★☆ row, a Type/Status/extra-info line, the synopsis, then
+//     Genres / Links / Alternative Names sections
+//   - "Show extra info" / "Show tags in genre chips" / "Blocked genres" /
+//     "Score display position" preferences driving that description
+//   - "Combine duplicate chapters" folding repeated chapter numbers into one
+//     entry (newest upload wins)
+//
+// The Madara template labels its summary items in Arabic
+// (النوع = type, الحالة = status, اسماء اخرى = alternative names), so the
+// enrichment selects those labels directly; the stock `:contains(Alt)`
+// selector can't see them.
 @Source
 abstract class Mangalek :
     Madara(),
@@ -47,16 +46,14 @@ abstract class Mangalek :
 
     override val filterNonMangaItems get() = false
 
-    // Chapters render in the series page; the old AJAX endpoint is dead.
+    override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder = answerWebShield()
 
-    override val chapterDateFormat = DateTimeFormatter.ofPattern("MMMM dd, yyyy", Locale.forLanguageTag("ar"))
-    private val formatTwo = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
+    override val chapterDateFormat = DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.forLanguageTag("ar"))
+    private val isoDateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT)
 
-    override fun parseChapterDate(date: String?) = chapterDateFormat.tryParseDate(date).takeIf {
+    override fun parseChapterDate(date: String?) = super.parseChapterDate(date).takeIf {
         it != 0L
-    } ?: formatTwo.tryParseDate(date)
-
-    // ========================= MangaDot details ==========================
+    } ?: isoDateFormat.tryParseDate(date)
 
     override fun parseDetails(document: Document, id: String, preserveUrl: String?): SManga {
         val manga = super.parseDetails(document, id, preserveUrl)
@@ -87,7 +84,7 @@ abstract class Mangalek :
             ?.filter(String::isNotEmpty)
             .orEmpty()
 
-        manga.genre = genreField(genres, tags)
+        manga.genres = genreField(genres, tags)
         manga.description = buildDescription(
             rating = rating,
             ratingCount = ratingCount,
@@ -103,7 +100,6 @@ abstract class Mangalek :
         )
     }
 
-    /** The value of a summary item (label -> `.summary-content`) by its heading text. */
     private fun summaryItem(document: Document, labels: List<String>): String? = document
         .selectFirst(labels.joinToString(", ") { ".post-content_item:contains($it)" })
         ?.selectFirst(".summary-content")
@@ -115,7 +111,6 @@ abstract class Mangalek :
         equals("-", ignoreCase = true) ||
         equals("N/A", ignoreCase = true)
 
-    /** Arabic/English status text onto the family's English info-line label. */
     private fun String.toStatusLabel(): String? = when {
         contains("ongoing", ignoreCase = true) || contains("مستمرة") || contains("مستمر") -> "Ongoing"
         contains("completed", ignoreCase = true) || contains("مكتمل") -> "Completed"
@@ -126,7 +121,7 @@ abstract class Mangalek :
     }
 
     /** Genre chips: genres + (optional) tags, minus the blocked list. */
-    private fun genreField(genres: List<String>, tags: List<String>): String {
+    private fun genreField(genres: List<String>, tags: List<String>): List<String> {
         val labels = buildList {
             addAll(genres)
             if (preferences.getBoolean(PREF_SHOW_TAGS, true)) {
@@ -137,9 +132,7 @@ abstract class Mangalek :
             .filter(String::isNotEmpty)
             .distinctBy(String::lowercase)
         val blocked = blockedGenres()
-        return labels
-            .filter { it.lowercase() !in blocked }
-            .joinToString(", ")
+        return labels.filter { it.lowercase() !in blocked }
     }
 
     private fun blockedGenres(): Set<String> = preferences.getString(PREF_BLOCKED_GENRES, "")
@@ -245,42 +238,35 @@ abstract class Mangalek :
         else -> "$count views"
     }
 
-    // ============================= Chapters ==============================
+    override suspend fun fetchChapters(mangaPath: String, id: String, mangaPage: Document?): List<SChapter> =
+        combineDuplicateChapters(super.fetchChapters(mangaPath, id, mangaPage))
 
-    override suspend fun fetchChapters(mangaPath: String, id: String, mangaPage: Document?): List<SChapter> = combineDuplicateChapters(super.fetchChapters(mangaPath, id, mangaPage))
-
-    /**
-     * Optional "combine duplicate chapters". The same option ProComic and
-     * MangaTime ship. Madara TOCs can carry repeats when a series is
-     * re-imported; when enabled, one entry per non-zero chapter number
-     * survives. The newest upload wins (the list is newest-first).
-     */
-    private fun combineDuplicateChapters(chapters: List<SChapter>): List<SChapter> = if (preferences.getBoolean(PREF_DEDUPLICATE_CHAPTERS, false)) {
-        mutableListOf<SChapter>().apply {
-            for ((_, group) in chapters.groupBy { chapterNumberOf(it) }) {
-                if (chapterNumberOf(group.first()) <= 0f || group.size == 1) {
-                    addAll(group)
-                } else {
-                    // group preserves the newest-first input order
-                    add(group.first())
+    // Optional "combine duplicate chapters". Madara TOCs can carry repeats
+    // when a series is re-imported; when enabled, one entry per non-zero
+    // chapter number survives. The newest upload wins (newest-first input).
+    private fun combineDuplicateChapters(chapters: List<SChapter>): List<SChapter> =
+        if (preferences.getBoolean(PREF_DEDUPLICATE_CHAPTERS, false)) {
+            mutableListOf<SChapter>().apply {
+                for ((_, group) in chapters.groupBy { chapterNumberOf(it) }) {
+                    if (chapterNumberOf(group.first()) <= 0f || group.size == 1) {
+                        addAll(group)
+                    } else {
+                        add(group.first())
+                    }
                 }
             }
+        } else {
+            chapters
         }
-    } else {
-        chapters
-    }
 
-    /** Madara chapter URLs end in the numeric chapter segment (/manga/<series>/<n>/). */
+    // Madara chapter URLs end in the numeric chapter segment (/manga/<series>/<n>/).
     private fun chapterNumberOf(chapter: SChapter): Float {
-        chapter.chapter_number.takeIf { it > 0f }?.let { return it }
+        chapter.number?.takeIf { it.isFinite() && it > 0 }?.let { return it.toFloat() }
         val slug = chapter.url.trimEnd('/').substringAfterLast('/')
         return CHAPTER_NUMBER_REGEX.find(slug)?.value?.toFloatOrNull() ?: 0f
     }
 
-    // ========================= Preference screen =========================
-
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
-        // ---- Description (the Comix-style options) ----
         SwitchPreferenceCompat(screen.context).apply {
             key = PREF_SHOW_EXTRA_INFO
             title = "Show extra info in description"
@@ -311,7 +297,6 @@ abstract class Mangalek :
             setDefaultValue("end")
         }.let(screen::addPreference)
 
-        // ---- Chapter list (the duplicate-combining option) ----
         SwitchPreferenceCompat(screen.context).apply {
             key = PREF_DEDUPLICATE_CHAPTERS
             title = "Combine duplicate chapters"
@@ -329,7 +314,6 @@ abstract class Mangalek :
         const val PREF_SCORE_POSITION = "pref_score_position"
         const val PREF_DEDUPLICATE_CHAPTERS = "pref_deduplicate_chapters"
 
-        /** "Average 4 / 5 out of 3". The Madara rating item text. */
         val VOTES_REGEX = Regex("""out of (\d+)""")
 
         val CHAPTER_NUMBER_REGEX = Regex("""\d+(?:[.,]\d+)?""")

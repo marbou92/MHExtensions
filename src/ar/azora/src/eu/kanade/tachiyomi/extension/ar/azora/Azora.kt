@@ -6,9 +6,9 @@ import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.multisrc.iken.Iken
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.utils.getPreferences
 import keiyoushi.utils.parseAs
@@ -46,6 +46,8 @@ import kotlin.math.roundToInt
 @Source
 abstract class Azora : Iken() {
 
+    override val chapterPagesFromHtml = true
+
     private val preferences: SharedPreferences = getPreferences()
 
     // ========================= Payload capture ===========================
@@ -72,15 +74,19 @@ abstract class Azora : Iken() {
 
     // ========================= MangaDot details ==========================
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val update = super.fetchMangaUpdate(manga, chapters, fetchDetails, fetchChapters)
-        if (fetchDetails) enrichMangaDotDetails(update.manga)
-        return SMangaUpdate(update.manga, combineDuplicateChapters(update.chapters))
+        val update = super.getMangaUpdate(manga, chapters, fetchDetails, fetchChapters)
+        return SMangaUpdate(
+            manga = {
+                update.manga().also { if (fetchDetails) enrichMangaDotDetails(it) }
+            },
+            chapters = { combineDuplicateChapters(update.chapters()) },
+        )
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
@@ -98,7 +104,7 @@ abstract class Azora : Iken() {
         val type = payload.post.seriesType?.toTypeLabel()
         val genres = payload.post.genres.map { it.name }
 
-        manga.genre = genreField(genres)
+        manga.genres = genreField(genres)
         manga.description = buildDescription(
             rating = payload.post.averageRating,
             ratingCount = payload.post.totalRatings ?: 0,
@@ -138,14 +144,13 @@ abstract class Azora : Iken() {
     }
 
     /** Genre chips minus the blocked list. */
-    private fun genreField(genres: List<String>): String {
+    private fun genreField(genres: List<String>): List<String> {
         val blocked = blockedGenres()
         return genres
             .map(String::trim)
             .filter(String::isNotEmpty)
             .distinctBy(String::lowercase)
             .filter { it.lowercase() !in blocked }
-            .joinToString(", ")
     }
 
     private fun blockedGenres(): Set<String> = preferences.getString(PREF_BLOCKED_GENRES, "")
@@ -274,7 +279,7 @@ abstract class Azora : Iken() {
 
     /** Chapter URLs end in a numbered slug (/series/<series>/chapter-12#<id>). */
     private fun chapterNumberOf(chapter: SChapter): Float {
-        chapter.chapter_number.takeIf { it > 0f }?.let { return it }
+        chapter.number?.takeIf { it.isFinite() && it > 0 }?.let { return it.toFloat() }
         val slug = chapter.url.substringBeforeLast('#').trimEnd('/').substringAfterLast('/')
         return CHAPTER_NUMBER_REGEX.find(slug)?.value?.toFloatOrNull() ?: 0f
     }

@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "Azora"
-    versionCode = 3
+    versionCode = 46
     contentWarning = ContentWarning.SAFE
     theme = "iken"
 

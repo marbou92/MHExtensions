@@ -8,16 +8,15 @@ import android.graphics.Canvas
 import android.os.Build
 import eu.kanade.tachiyomi.multisrc.madara.GenreRoute
 import eu.kanade.tachiyomi.multisrc.madara.Madara
-import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.annotation.Source
-import keiyoushi.cloudflare.CloudflareSolverDiagnostics
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.utils.applicationContext
 import keiyoushi.utils.asJsoup
@@ -139,7 +138,7 @@ abstract class ManhuaRMTL :
     override val sendViewCount get() = false
 
     /** Browser-like image headers for the CDN (chapter pages + covers). */
-    override fun imageRequest(page: Page): Request {
+    override fun getImageRequest(page: Page): Request {
         val target = runCatching { page.imageUrl!!.toHttpUrl() }.getOrNull()
         val imageHeaders = headersBuilder()
             .set("Accept", "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5")
@@ -154,7 +153,7 @@ abstract class ManhuaRMTL :
             .removeAll("Upgrade-Insecure-Requests")
             .build()
 
-        return GET(page.imageUrl!!, imageHeaders)
+        return Request.Builder().url(page.imageUrl!!).headers(imageHeaders).get().build()
     }
 
     /**
@@ -238,12 +237,12 @@ abstract class ManhuaRMTL :
         return "$baseUrl$path?sort=$sort$adult"
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = browseArchive("trending", page)
+    override suspend fun getPopularMangaList(page: Int): MangasPage = browseArchive("trending", page)
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = browseArchive("latest", page)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = browseArchive("latest", page)
 
     private suspend fun browseArchive(sort: String, page: Int): MangasPage {
-        val document = client.get(archiveUrl(sort, page)).asJsoup()
+        val document = client.get(archiveUrl(sort, page), Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("li.mrm-ac, li.mrm-r-item").mapNotNull(::mrmCardToSManga)
         return MangasPage(mangas, hasNextPageSelector(document))
     }
@@ -260,7 +259,7 @@ abstract class ManhuaRMTL :
             url = path
             title = element.selectFirst("h3 a")?.attr("title")?.takeIf { it.isNotBlank() }
                 ?: link.attr("title").ifBlank { link.ownText() }
-            thumbnail_url = element.selectFirst("span.mrm-r-item__art img, img.mrm-ac__img")?.let { imageFromElement(it) }
+            thumbnailUrl = element.selectFirst("span.mrm-r-item__art img, img.mrm-ac__img")?.let { imageFromElement(it) }
             memo = mangaMemo(path, emptyList())
         }
     }
@@ -293,7 +292,7 @@ abstract class ManhuaRMTL :
             }
         }.build()
 
-        val document = client.get(url.toString()).asJsoup()
+        val document = client.get(url.toString(), Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("li.mrm-r-item").mapNotNull(::mrmCardToSManga)
         return MangasPage(mangas, hasNextPageSelector(document))
     }
@@ -308,7 +307,7 @@ abstract class ManhuaRMTL :
     // parameters the search flow uses, parsed with the same li.mrm-r-item
     // card parser.
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
         val genreSlugs = relatedGenres(manga).map { it.slug }
         if (genreSlugs.isEmpty()) return emptyList()
 
@@ -322,7 +321,7 @@ abstract class ManhuaRMTL :
                 }.build()
 
                 runCatching {
-                    client.get(url.toString()).asJsoup()
+                    client.get(url.toString(), Fetch.DOCUMENT).asJsoup()
                         .select("li.mrm-r-item")
                         .mapNotNull(::mrmCardToSManga)
                 }.getOrDefault(emptyList())
@@ -331,6 +330,11 @@ abstract class ManhuaRMTL :
             .distinctBy { it.url }
             .take(24)
     }
+
+    // MadaraBase dispatches related manga through this id/genres form.
+    // The manga form above carries the full context this source needs
+    // (its own path for self-exclusion), so this stays unimplemented.
+    override suspend fun getRelatedMangaList(id: String, genres: List<GenreRoute>): List<SManga> = emptyList()
 
     // ============================== Genres ==============================
     //
@@ -351,7 +355,7 @@ abstract class ManhuaRMTL :
 
         for (request in requests) {
             runCatching {
-                val (genres, tags) = parseTaxonomy(client.get(request).asJsoup())
+                val (genres, tags) = parseTaxonomy(client.get(request, Fetch.DOCUMENT).asJsoup())
                 if (genres.isNotEmpty() || tags.isNotEmpty()) {
                     return FilterTaxonomyDto(
                         genres = genres.map { GenreRoute(it.first, it.second, "/genre/${it.second}/") },
@@ -583,7 +587,7 @@ abstract class ManhuaRMTL :
             }
         }
 
-        document.selectFirst(mangaDetailsSelectorThumbnail)?.let { manga.thumbnail_url = imageFromElement(it) }
+        document.selectFirst(mangaDetailsSelectorThumbnail)?.let { manga.thumbnailUrl = imageFromElement(it) }
 
         document.selectFirst(mangaDetailsSelectorStatus)?.let {
             val statusText = it.text().filter { ch -> ch.isLetterOrDigit() || ch.isWhitespace() }.trim()
@@ -598,7 +602,7 @@ abstract class ManhuaRMTL :
         if (preferences.showTypeInGenre() && type != null) {
             genreList.add(type)
         }
-        manga.genre = genreList.distinctBy(String::lowercase).joinToString().ifBlank { null }
+        manga.genres = genreList.distinctBy(String::lowercase)
 
         // ===== Build comix-style description =====
         val showAltNames = preferences.showAltNames()
@@ -700,11 +704,11 @@ abstract class ManhuaRMTL :
         return manga
     }
 
-    private fun formatStatus(status: Int): String = when (status) {
-        SManga.ONGOING -> "Ongoing"
-        SManga.COMPLETED -> "Completed"
-        SManga.CANCELLED -> "Cancelled"
-        SManga.ON_HIATUS -> "On hiatus"
+    private fun formatStatus(status: SManga.Status): String = when (status) {
+        SManga.Status.ONGOING -> "Ongoing"
+        SManga.Status.COMPLETED -> "Completed"
+        SManga.Status.CANCELLED -> "Cancelled"
+        SManga.Status.ON_HIATUS -> "On hiatus"
         else -> "Unknown"
     }
 
@@ -715,7 +719,7 @@ abstract class ManhuaRMTL :
     // onto the images via a network interceptor.
 
     override suspend fun fetchChapterDocument(chapterUrl: String): Document {
-        val response = client.get(chapterUrl)
+        val response = client.get(chapterUrl, Fetch.DOCUMENT)
         val html = response.use { it.body.string() }
         // Keyed by chapter URL. A single slot was overwritten by whichever
         // chapter fetched last whenever two loaded in parallel (reader
@@ -2362,23 +2366,6 @@ abstract class ManhuaRMTL :
             entries = arrayOf("Don't show", "Top of description", "End of description")
             entryValues = arrayOf("none", "top", "end")
             setDefaultValue("end")
-        }.let(screen::addPreference)
-
-        androidx.preference.EditTextPreference(screen.context).apply {
-            key = "pref_cf_diagnostics"
-            title = "Cloudflare solver diagnostics"
-            summary = "Tap to view the recent Cloudflare solver log"
-            text = CloudflareSolverDiagnostics.snapshot().ifEmpty { "No Cloudflare events yet" }
-            setOnBindEditTextListener { editText ->
-                editText.setTextIsSelectable(true)
-                editText.setSingleLine(false)
-            }
-            // Refresh BEFORE the dialog opens (returning false keeps the
-            // default tap behavior instead of swallowing it).
-            setOnPreferenceClickListener {
-                text = CloudflareSolverDiagnostics.snapshot().ifEmpty { "No Cloudflare events yet" }
-                false
-            }
         }.let(screen::addPreference)
 
         androidx.preference.EditTextPreference(screen.context).apply {
