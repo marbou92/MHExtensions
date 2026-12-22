@@ -198,16 +198,15 @@ internal object ComixWebView {
             val varName = API_CLIENT_VAR.find(text)?.groupValues?.get(1)
                 ?: API_CLIENT_VAR_LOOSE.find(text)?.groupValues?.get(1)
             val exportIdx = text.lastIndexOf("export{")
-            if (varName == null || exportIdx < 0) {",
-                )
+            if (varName == null || exportIdx < 0) {
                 return emptyMap()
             }
 
             val patched = StringBuilder(text)
                 .insert(exportIdx + "export{".length, "$varName as $CLIENT_EXPORT,")
-                .toString()")
+                .toString()
             return mapOf(url to patched)
-        }")
+        }
         return emptyMap()
     }
 
