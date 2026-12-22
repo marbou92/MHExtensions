@@ -238,26 +238,24 @@ abstract class Mangalek :
         else -> "$count views"
     }
 
-    override suspend fun fetchChapters(mangaPath: String, id: String, mangaPage: Document?): List<SChapter> =
-        combineDuplicateChapters(super.fetchChapters(mangaPath, id, mangaPage))
+    override suspend fun fetchChapters(mangaPath: String, id: String, mangaPage: Document?): List<SChapter> = combineDuplicateChapters(super.fetchChapters(mangaPath, id, mangaPage))
 
     // Optional "combine duplicate chapters". Madara TOCs can carry repeats
     // when a series is re-imported; when enabled, one entry per non-zero
     // chapter number survives. The newest upload wins (newest-first input).
-    private fun combineDuplicateChapters(chapters: List<SChapter>): List<SChapter> =
-        if (preferences.getBoolean(PREF_DEDUPLICATE_CHAPTERS, false)) {
-            mutableListOf<SChapter>().apply {
-                for ((_, group) in chapters.groupBy { chapterNumberOf(it) }) {
-                    if (chapterNumberOf(group.first()) <= 0f || group.size == 1) {
-                        addAll(group)
-                    } else {
-                        add(group.first())
-                    }
+    private fun combineDuplicateChapters(chapters: List<SChapter>): List<SChapter> = if (preferences.getBoolean(PREF_DEDUPLICATE_CHAPTERS, false)) {
+        mutableListOf<SChapter>().apply {
+            for ((_, group) in chapters.groupBy { chapterNumberOf(it) }) {
+                if (chapterNumberOf(group.first()) <= 0f || group.size == 1) {
+                    addAll(group)
+                } else {
+                    add(group.first())
                 }
             }
-        } else {
-            chapters
         }
+    } else {
+        chapters
+    }
 
     // Madara chapter URLs end in the numeric chapter segment (/manga/<series>/<n>/).
     private fun chapterNumberOf(chapter: SChapter): Float {
