@@ -7,22 +7,21 @@ import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.WebViewTimeoutException
 import keiyoushi.utils.getPreferences
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.runWebView
 import keiyoushi.utils.toJsonRequestBody
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -75,7 +74,7 @@ abstract class MKissa :
      * error for such requests, which the reader then fails to decode
      * ("Failed to initialize decoder"). Mirror what a real <img> load sends.
      */
-    override fun imageRequest(page: Page): Request = Request.Builder()
+    override fun getImageRequest(page: Page): Request = Request.Builder()
         .url(page.imageUrl!!)
         .headers(
             headers.newBuilder()
@@ -104,6 +103,7 @@ abstract class MKissa :
         variables: JsonObject,
     ): Response = client.post(
         apiUrl,
+        Fetch.XHR,
         buildJsonObject {
             put("query", query)
             put("variables", variables)
@@ -158,7 +158,7 @@ abstract class MKissa :
 
     // ============================== Popular ==============================
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val response = graphql(
             query = QUERY_POPULAR,
             variables = buildJsonObject {
@@ -176,11 +176,11 @@ abstract class MKissa :
         val cards = popular?.recommendations?.mapNotNull { it.anyCard }.orEmpty()
 
         val mangas = cards.map { card ->
-            SManga.create().apply {
-                url = card._id
-                title = card.title()
-                thumbnail_url = card.coverUrl()
-            }
+            SManga(
+                url = card._id,
+                title = card.title(),
+                thumbnailUrl = card.coverUrl(),
+            )
         }
 
         return MangasPage(mangas, cards.size >= PAGE_SIZE)
@@ -191,7 +191,7 @@ abstract class MKissa :
     // "Latest_Update" is the API's own sort value for recently-updated manga.
     // The old build used "Trending" here, which surfaced almost the same
     // entries as the Popular tab.
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val response = graphql(
             query = QUERY_MANGA_LIST,
             variables = baseSearchVariables(
@@ -284,11 +284,11 @@ abstract class MKissa :
             .data?.mangas?.edges
             .orEmpty()
             .map { edge ->
-                SManga.create().apply {
-                    url = edge._id
-                    title = edge.title()
-                    thumbnail_url = edge.coverUrl()
-                }
+                SManga(
+                    url = edge._id,
+                    title = edge.title(),
+                    thumbnailUrl = edge.coverUrl(),
+                )
             }
         return MangasPage(mangas, mangas.size >= PAGE_SIZE)
     }
@@ -324,12 +324,12 @@ abstract class MKissa :
         )
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
+    ): SMangaUpdate {
         val response = graphql(
             query = QUERY_MANGA_DETAILS,
             variables = buildJsonObject { put("_id", manga.url) },
@@ -338,29 +338,24 @@ abstract class MKissa :
         val detail = response.parseAs<MangaDetailDto>().data?.manga
             ?: throw IOException("Manga not found")
 
-        val detailsDeferred = async {
-            if (fetchDetails) {
-                detail.toSManga(
-                    showAltNames = preferences.showAltNames(),
-                    showExtraInfo = preferences.showExtraInfo(),
-                    showTagsInGenre = preferences.showTagsInGenre(),
-                    blockedGenres = preferences.blockedGenres(),
-                    scorePosition = preferences.scorePosition(),
-                )
-            } else {
-                manga
-            }
-        }
-
-        val chaptersDeferred = async {
-            if (fetchChapters) {
-                detail.toChapterList()
-            } else {
-                chapters
-            }
-        }
-
-        SMangaUpdate(detailsDeferred.await(), chaptersDeferred.await())
+        return SMangaUpdate(
+            manga = {
+                if (fetchDetails) {
+                    detail.toSManga(
+                        showAltNames = preferences.showAltNames(),
+                        showExtraInfo = preferences.showExtraInfo(),
+                        showTagsInGenre = preferences.showTagsInGenre(),
+                        blockedGenres = preferences.blockedGenres(),
+                        scorePosition = preferences.scorePosition(),
+                    )
+                } else {
+                    manga
+                }
+            },
+            chapters = {
+                if (fetchChapters) detail.toChapterList() else chapters
+            },
+        )
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {

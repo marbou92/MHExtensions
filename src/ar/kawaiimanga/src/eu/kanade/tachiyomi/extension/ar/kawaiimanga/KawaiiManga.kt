@@ -8,19 +8,17 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.getPreferences
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParse
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -202,9 +200,9 @@ abstract class KawaiiManga :
 
     // ========================= Popular & Latest ==========================
 
-    override suspend fun getPopularManga(page: Int): MangasPage = browse(page, sort = "views")
+    override suspend fun getPopularMangaList(page: Int): MangasPage = browse(page, sort = "views")
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = browse(page, sort = null)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = browse(page, sort = null)
 
     private fun browse(page: Int, sort: String?): MangasPage {
         val params = buildMap {
@@ -253,23 +251,23 @@ abstract class KawaiiManga :
             else -> return null
         }.takeIf(String::isNotBlank) ?: return null
 
-        val tmpManga = SManga.create().apply { this.url = slug }
-        return fetchMangaUpdate(tmpManga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        val tmpManga = SManga(url = slug, title = "")
+        return getMangaUpdate(tmpManga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
+    ): SMangaUpdate {
         // One series call carries BOTH the details and the full chapter TOC;
         // share the payload across the two halves when both are wanted.
-        val payloadDeferred = async { fetchSeries(manga.url) }
-        val payload = payloadDeferred.await()
-        val details = if (fetchDetails) payload.toRow().toSManga() else manga
-        val chapterList = if (fetchChapters) chaptersFrom(payload, manga) else chapters
-        SMangaUpdate(details, chapterList)
+        val payload = fetchSeries(manga.url)
+        return SMangaUpdate(
+            manga = { if (fetchDetails) payload.toRow().toSManga() else manga },
+            chapters = { if (fetchChapters) chaptersFrom(payload, manga) else chapters },
+        )
     }
 
     private fun fetchSeries(slug: String): SeriesDetailsDto {
@@ -285,24 +283,24 @@ abstract class KawaiiManga :
         val slug = manga.url.ifBlank { payload.displaySlug() }
         val mapped = payload.chapters
             .map { chapter ->
-                SChapter.create().apply {
-                    url = ChapterRef(chapter.id, chapter.number, slug).toJson()
+                SChapter(
+                    url = ChapterRef(chapter.id, chapter.number, slug).toJson(),
                     name = buildString {
                         append("الفصل ").append(formatChapterNumber(chapter.number))
                         val title = chapter.title?.trim()
                         if (!title.isNullOrEmpty() && title != "الفصل ${formatChapterNumber(chapter.number)}") {
                             append(": ").append(title)
                         }
-                    }
-                    chapter_number = chapter.number.toFloat()
-                    date_upload = parseDate(chapter.createdAt)
+                    },
+                    number = chapter.number,
+                    dateUpload = parseDate(chapter.createdAt),
                     // language is "ar" on every row today; keep it visible
                     // the way MangaTime does when it ever varies.
-                    scanlator = chapter.language?.takeIf { it != "ar" }
-                }
+                    scanlators = listOfNotNull(chapter.language?.takeIf { it != "ar" }),
+                )
             }
             // The API answers newest-first; Mihon expects the same.
-            .sortedByDescending { it.chapter_number }
+            .sortedByDescending { it.number ?: 0.0 }
         return combineDuplicateChapters(mapped)
     }
 
@@ -315,8 +313,8 @@ abstract class KawaiiManga :
      */
     private fun combineDuplicateChapters(chapters: List<SChapter>): List<SChapter> = if (preferences.getBoolean(PREF_DEDUPLICATE_CHAPTERS, false)) {
         mutableListOf<SChapter>().apply {
-            for ((_, group) in chapters.groupBy { it.chapter_number }) {
-                if (group.first().chapter_number <= 0f || group.size == 1) {
+            for ((_, group) in chapters.groupBy { it.number }) {
+                if ((group.first().number ?: 0.0) <= 0.0 || group.size == 1) {
                     addAll(group)
                 } else {
                     // group preserves the newest-first input order
@@ -388,45 +386,43 @@ abstract class KawaiiManga :
      *   **Links:** ...
      *   **Alternative Names:** ...
      */
-    private fun SeriesRowDto.toSManga() = SManga.create().apply {
-        title = displayTitle()
-        url = displaySlug()
-        thumbnail_url = coverUrl?.takeIf(String::isNotBlank)
-        author = this@toSManga.author?.takeIf(String::isNotBlank)
-        artist = this@toSManga.artist?.takeIf(String::isNotBlank)
-        status = statusFrom(this@toSManga.status)
-        genre = genreField(this@toSManga.genres)
+    private fun SeriesRowDto.toSManga() = SManga(
+        url = displaySlug(),
+        title = displayTitle(),
+        thumbnailUrl = coverUrl?.takeIf(String::isNotBlank),
+        author = author?.takeIf(String::isNotBlank),
+        artist = artist?.takeIf(String::isNotBlank),
+        status = statusFrom(status),
+        genres = genreField(genres),
         description = buildDescription(
-            rating = this@toSManga.rating,
-            type = this@toSManga.type,
-            statusText = this@toSManga.status,
-            chapterCount = this@toSManga.chapterCount ?: this@toSManga.mainChapterCount,
-            viewCount = this@toSManga.viewCount,
-            synopsis = this@toSManga.description,
-            genres = this@toSManga.genres,
-            altNames = this@toSManga.altTitles,
+            rating = rating,
+            type = type,
+            statusText = status,
+            chapterCount = chapterCount ?: mainChapterCount,
+            viewCount = viewCount,
+            synopsis = description,
+            genres = genres,
+            altNames = altTitles,
             slug = displaySlug(),
-        )
-        initialized = true
-    }
+        ),
+    )
 
-    private fun statusFrom(raw: String?): Int = when (raw?.lowercase()) {
-        "ongoing" -> SManga.ONGOING
-        "completed" -> SManga.COMPLETED
-        "coming-soon" -> SManga.ONGOING
-        "hiatus" -> SManga.ON_HIATUS
-        "cancelled" -> SManga.CANCELLED
-        else -> SManga.UNKNOWN
+    private fun statusFrom(raw: String?): SManga.Status = when (raw?.lowercase()) {
+        "ongoing" -> SManga.Status.ONGOING
+        "completed" -> SManga.Status.COMPLETED
+        "coming-soon" -> SManga.Status.ONGOING
+        "hiatus" -> SManga.Status.ON_HIATUS
+        "cancelled" -> SManga.Status.CANCELLED
+        else -> SManga.Status.UNKNOWN
     }
 
     /** Genre chips minus the blocked list (the platform has no separate
      * tags field. Genres ARE the chips). */
-    private fun genreField(genres: List<String>): String = genres
+    private fun genreField(genres: List<String>): List<String> = genres
         .map(String::trim)
         .filter(String::isNotEmpty)
         .distinctBy(String::lowercase)
         .filter { it.lowercase() !in blockedGenres() }
-        .joinToString(", ")
 
     private fun blockedGenres(): Set<String> = preferences.getString(PREF_BLOCKED_GENRES, "")
         ?.split(',')

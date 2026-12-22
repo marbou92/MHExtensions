@@ -1,12 +1,11 @@
 package eu.kanade.tachiyomi.extension.all.comixto
 
 import android.webkit.WebResourceResponse
-import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.util.asJsoup
-import keiyoushi.cloudflare.CloudflareSolverDiagnostics
+import keiyoushi.utils.asJsoup
 import keiyoushi.utils.runWebView
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okio.Buffer
 import org.jsoup.nodes.Element
 import java.io.IOException
@@ -57,7 +56,7 @@ internal object ComixWebView {
 
         // 1. A live page through the FULL source client. Delivery vehicle
         // for the site origin and the main-bundle URL.
-        val document = client.newCall(GET(baseUrl)).execute().use { response ->
+        val document = client.newCall(Request.Builder().url(baseUrl).get().build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("Comix WebView bridge could not load the site (HTTP ${response.code})")
             }
@@ -74,7 +73,7 @@ internal object ComixWebView {
         }
         mainScript?.remove()
 
-        val mainText = client.newCall(GET(mainScriptUrl)).execute().use { response ->
+        val mainText = client.newCall(Request.Builder().url(mainScriptUrl).get().build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("Comix WebView bridge: main bundle fetch failed (HTTP ${response.code})")
             }
@@ -189,7 +188,7 @@ internal object ComixWebView {
     private fun findAndPatchClientChunk(client: OkHttpClient, chunkUrls: List<String>): Map<String, String> {
         for (url in chunkUrls.take(48)) {
             val text = runCatching {
-                client.newCall(GET(url)).execute().use { response ->
+                client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
                     if (!response.isSuccessful) null else response.body.string()
                 }
             }.getOrNull() ?: continue
@@ -199,20 +198,16 @@ internal object ComixWebView {
             val varName = API_CLIENT_VAR.find(text)?.groupValues?.get(1)
                 ?: API_CLIENT_VAR_LOOSE.find(text)?.groupValues?.get(1)
             val exportIdx = text.lastIndexOf("export{")
-            if (varName == null || exportIdx < 0) {
-                CloudflareSolverDiagnostics.record(
-                    "COMIX api-client chunk found but not patchable (var=$varName, export=$exportIdx)",
+            if (varName == null || exportIdx < 0) {",
                 )
                 return emptyMap()
             }
 
             val patched = StringBuilder(text)
                 .insert(exportIdx + "export{".length, "$varName as $CLIENT_EXPORT,")
-                .toString()
-            CloudflareSolverDiagnostics.record("COMIX api-client chunk patched ($CLIENT_EXPORT = $varName)")
+                .toString()")
             return mapOf(url to patched)
-        }
-        CloudflareSolverDiagnostics.record("COMIX api-client chunk NOT found (${chunkUrls.size} chunks scanned)")
+        }")
         return emptyMap()
     }
 

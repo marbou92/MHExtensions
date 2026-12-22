@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.en.mkissa
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -238,7 +238,6 @@ fun MangaDetail.toSManga(
         }
     }.distinct()
         .filterNot { it.lowercase() in blockedGenres }
-        .joinToString(", ")
 
     val infoLine = if (showExtraInfo) {
         buildString {
@@ -290,18 +289,18 @@ fun MangaDetail.toSManga(
         title = dtoTitle
         description = builtDescription.ifBlank { dtoDescription }
         status = when (dtoStatus?.lowercase()) {
-            "releasing", "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled", "discontinued" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "releasing", "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled", "discontinued" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
-        genre = genreChips.ifBlank { null }
+        genres = genreChips
         // Without this, Mihon's info tab shows "Unknown" for the author row.
         // Authors arrive duplicated across spellings ("Neida (네이다)",
         // "Neida", "네이다"). Collapse the contained variants.
         author = dedupeAuthors(authors).joinToString(", ").ifBlank { null }
-        thumbnail_url = cover
+        thumbnailUrl = cover
         initialized = true
     }
 }
@@ -409,8 +408,8 @@ private fun String.toSChapter(mangaId: String, translation: String, date: Long):
     // all page fetches.
     url = "/manga/$mangaId/chapter-${this@toSChapter}-$translation"
     name = "Ch. ${this@toSChapter.removeSuffix(".0")}$suffix"
-    chapter_number = this@toSChapter.toFloatOrNull() ?: -1f
-    date_upload = date
+    number = this@toSChapter.toDoubleOrNull() ?: Double.NaN
+    dateUpload = date
 }
 
 // ------------------------------------------------------------------

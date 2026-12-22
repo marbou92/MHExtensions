@@ -1,23 +1,24 @@
 package eu.kanade.tachiyomi.extension.all.comixto
 
 import android.util.Base64
-import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.online.HttpSource
 import keiyoushi.annotation.Source
-import keiyoushi.cloudflare.CloudflareSolverDiagnostics
-import keiyoushi.cloudflare.CloudflareSolverInterceptor
-import keiyoushi.cloudflare.isCloudflareChallenge
+import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.getPreferences
 import keiyoushi.utils.parseAs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -29,8 +30,6 @@ import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.json.JSONObject
-import rx.Observable
-import rx.schedulers.Schedulers
 import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -43,30 +42,34 @@ private class WebViewPagesResult(
 
 @Source
 abstract class Comix :
-    HttpSource(),
+    KeiSource(),
     ConfigurableSource {
-    override val supportsLatest = true
 
     private val preferences = getPreferences()
 
-    override val client: OkHttpClient = network.client.newBuilder()
-        .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-        .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        .apply {
-            addInterceptor(CloudflareSolverInterceptor(setOf("comix.li", "comix.st", "comix.ws")))
-
-            CloudflareBypass(setOf("comix.li", "comix.st", "comix.ws")).install(this)
-        }
-        .addInterceptor(::retryInterceptor)
-        .addInterceptor(::signRequestInterceptor)
-        .addInterceptor(::decryptResponseInterceptor)
-        .addNetworkInterceptor(::descrambleImageInterceptor)
-        .build()
+    override fun OkHttpClient.Builder.configureClient() = apply {
+        connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+        writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        CloudflareBypass(setOf("comix.li", "comix.st", "comix.ws")).install(this)
+        addInterceptor(::retryInterceptor)
+        addInterceptor(::signRequestInterceptor)
+        addInterceptor(::decryptResponseInterceptor)
+        addNetworkInterceptor(::descrambleImageInterceptor)
+    }
 
     // Default headers: only Referer (safe for both API and image requests)
-    override fun headersBuilder() = super.headersBuilder()
-        .add("Referer", "$baseUrl/")
+    override fun Headers.Builder.configureHeaders() = apply {
+        set("Referer", "$baseUrl/")
+    }
+
+    // A managed challenge must fall through to the app's WebView flow; the
+    // retry loop skips it instead of burning rounds on a challenge page.
+    private fun Response.isCloudflareChallenge(): Boolean =
+        header("cf-mitigated") == "challenge" ||
+            ((code == 403 || code == 503) &&
+                runCatching { peekBody(4096).string() }.getOrNull()
+                    ?.contains("challenge-platform") == true)
 
     // API-specific headers (JSON + XHR). Used only for /api/v1/ calls
     private val apiHeaders by lazy {
@@ -91,12 +94,10 @@ abstract class Comix :
     /** Runs one path through the WebView bridge and wraps the payload as a JSON Response. */
     private fun webViewApiGet(request: Request): Response {
         val path = request.apiPath()
-        CloudflareSolverDiagnostics.record("COMIX native call failed → WebView bridge ($path)")
         val payload = ComixWebView.apiGet(client, baseUrl, webViewUserAgent, path)
         if (payload.isBlank()) {
             throw IOException("Comix WebView bridge returned an empty payload for $path")
         }
-        CloudflareSolverDiagnostics.record("COMIX WebView bridge OK ($path)")
         return teeResponse(request, payload)
     }
 
@@ -115,7 +116,6 @@ abstract class Comix :
             val templated = path.replace(chapterSlug, "{slug}").replace(mangaHid, "{hid}")
             if (templated.contains("{slug}") && templated.contains("{hid}")) {
                 preferences.edit().putString(PREF_READER_TEMPLATE, templated).apply()
-                CloudflareSolverDiagnostics.record("COMIX page-tee reader template learnt: $templated")
             }
         }
     }
@@ -169,7 +169,6 @@ abstract class Comix :
                 val hid = path.removePrefix("/api/v1/manga/")
                 detailFromIsland(hid)?.let { detail ->
                     val payload = teeJson.encodeToString(ComixMangaDetailDto.serializer(), detail)
-                    CloudflareSolverDiagnostics.record("COMIX detail island OK ($hid)")
                     return teeResponse(request, payload)
                 }
                 // rung 2: the page tee (kept for resilience).
@@ -190,7 +189,6 @@ abstract class Comix :
             else -> throw IOException("$path has no page-tee route")
         }
         val holder = captures.first()
-        CloudflareSolverDiagnostics.record("COMIX page-tee OK (${holder.payload.length} B for $path)")
         return teeResponse(holder.request, holder.payload)
     }
 
@@ -200,7 +198,7 @@ abstract class Comix :
     }.getOrNull()
 
     private fun detailFromIsland(hid: String): ComixMangaDetailDto? = runCatching {
-        val html = client.newCall(GET("$baseUrl/title/$hid")).execute().body.string()
+        val html = client.newCall(Request.Builder().url("$baseUrl/title/$hid").headers(headers).get().build()).execute().use { it.body.string() }
         val island = islandRegex.find(html)?.groupValues?.get(1) ?: return@runCatching null
         val root = teeJson.parseToJsonElement(island) as? kotlinx.serialization.json.JsonObject ?: return@runCatching null
         val queries = root["queries"] as? kotlinx.serialization.json.JsonObject ?: return@runCatching null
@@ -378,39 +376,55 @@ abstract class Comix :
      * replication, no chunk discovery), then the legacy chunk-import bridge.
      * The request is built once and reused by all three paths.
      */
-    private fun <T> fetchWithWebViewFallback(request: Request, parse: (Response) -> T): Observable<T> = Observable.fromCallable {
-        client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            parse(resp)
+    private suspend fun <T> fetchWithFallback(request: Request, parse: (Response) -> T): T = withContext(Dispatchers.IO) {
+        val errors = mutableListOf<Exception>()
+        try {
+            return@withContext client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                parse(resp)
+            }
+        } catch (e: Exception) {
+            errors += e
         }
+        try {
+            return@withContext parse(teeForRequest(request))
+        } catch (e: Exception) {
+            errors += e
+        }
+        try {
+            return@withContext parse(webViewApiGet(request))
+        } catch (e: Exception) {
+            errors += e
+        }
+        throw IOException(
+            "${errors[0].message} (page-tee: ${errors[1].message}; WebView bridge: ${errors[2].message})",
+            errors[2],
+        )
     }
-        .subscribeOn(Schedulers.io())
-        .onErrorResumeNext { error ->
-            Observable.fromCallable { parse(teeForRequest(request)) }
-                .subscribeOn(Schedulers.io())
-                .onErrorResumeNext { teeError ->
-                    Observable.fromCallable { parse(webViewApiGet(request)) }
-                        .subscribeOn(Schedulers.io())
-                        .onErrorResumeNext { bridgeError ->
-                            // All three paths failed: surface the native
-                            // status plus each fallback's reason.
-                            Observable.error<T>(
-                                IOException(
-                                    "${error.message} (page-tee: ${teeError.message}; WebView bridge: ${bridgeError.message})",
-                                    bridgeError,
-                                ),
-                            )
-                        }
-                }
-        }
 
-    override fun fetchPopularManga(page: Int): Observable<MangasPage> = fetchWithWebViewFallback(popularMangaRequest(page)) { response -> mangaListParse(response) }
+    override suspend fun getPopularMangaList(page: Int): MangasPage = fetchWithFallback(popularMangaRequest(page)) { response -> mangaListParse(response) }
 
-    override fun fetchLatestUpdates(page: Int): Observable<MangasPage> = fetchWithWebViewFallback(latestUpdatesRequest(page)) { response -> mangaListParse(response) }
+    override suspend fun getLatestMangaList(page: Int): MangasPage = fetchWithFallback(latestUpdatesRequest(page)) { response -> mangaListParse(response) }
 
-    override fun fetchSearchManga(page: Int, query: String, filters: FilterList): Observable<MangasPage> = fetchWithWebViewFallback(searchMangaRequest(page, query, filters)) { response -> mangaListParse(response) }
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = fetchWithFallback(searchMangaRequest(page, query, filters)) { response -> mangaListParse(response) }
 
-    override fun fetchMangaDetails(manga: SManga): Observable<SManga> = fetchWithWebViewFallback(mangaDetailsRequest(manga)) { response -> mangaDetailsParse(response) }
+    override suspend fun getMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): SMangaUpdate = SMangaUpdate(
+        manga = {
+            if (fetchDetails) {
+                fetchWithFallback(mangaDetailsRequest(manga)) { response -> mangaDetailsParse(response) }
+            } else {
+                manga
+            }
+        },
+        chapters = {
+            if (fetchChapters) fetchChapterList(manga) else chapters
+        },
+    )
 
     // ========================================================================
     // API
@@ -420,22 +434,20 @@ abstract class Comix :
 
     // ============================== Popular ==============================
 
-    override fun popularMangaRequest(page: Int): Request {
+    private fun popularMangaRequest(page: Int): Request {
         // "Most followed" as popular
         return mangaListRequest(page, sortBy = "follows_total", query = null)
     }
 
-    override fun popularMangaParse(response: Response): MangasPage = mangaListParse(response)
 
     // =============================== Latest ==============================
 
-    override fun latestUpdatesRequest(page: Int): Request = mangaListRequest(page, sortBy = "chapter_updated_at", query = null)
+    private fun latestUpdatesRequest(page: Int): Request = mangaListRequest(page, sortBy = "chapter_updated_at", query = null)
 
-    override fun latestUpdatesParse(response: Response): MangasPage = mangaListParse(response)
 
     // =============================== Search ==============================
 
-    override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
+    private fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
         val sortFilter = filters.firstInstance<SortFilter>()
         val sortIndex = sortFilter?.state?.index ?: 0
         val sortAscending = sortFilter?.state?.ascending ?: false
@@ -475,30 +487,31 @@ abstract class Comix :
         )
     }
 
-    override fun searchMangaParse(response: Response): MangasPage = mangaListParse(response)
 
     // ============================== Details ==============================
 
-    override fun mangaDetailsRequest(manga: SManga): Request {
+    private fun mangaDetailsRequest(manga: SManga): Request {
         val hid = manga.url
-        return GET("$apiBaseUrl/manga/$hid", apiHeaders)
+        return Request.Builder().url("$apiBaseUrl/manga/$hid").headers(apiHeaders).get().build()
     }
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/title/${manga.url}"
 
-    override fun mangaDetailsParse(response: Response): SManga {
+    private fun mangaDetailsParse(response: Response): SManga {
         val detail = response.parseAs<ComixMangaDetailDto>()
         return detail.toSManga()
     }
 
     // ============================= Chapters =============================
 
-    override fun fetchChapterList(manga: SManga): Observable<List<SChapter>> = fetchWithWebViewFallback(chapterListRequest(manga)) { response ->
-        chapterListParse(response)
-    }.onErrorResumeNext { error ->
-        Observable.fromCallable { webViewChapterList(manga) }
-            .subscribeOn(Schedulers.io())
-            .onErrorResumeNext { Observable.error<List<SChapter>>(error) }
+    private suspend fun fetchChapterList(manga: SManga): List<SChapter> = try {
+        fetchWithFallback(chapterListRequest(manga)) { response -> chapterListParse(response) }
+    } catch (error: Exception) {
+        try {
+            withContext(Dispatchers.IO) { webViewChapterList(manga) }
+        } catch (bridgeError: Exception) {
+            throw error
+        }
     }
 
     /**
@@ -508,7 +521,6 @@ abstract class Comix :
      */
     private fun webViewChapterList(manga: SManga): List<SChapter> {
         val hid = manga.url
-        CloudflareSolverDiagnostics.record("COMIX native chapter list failed → WebView bridge (hid=$hid)")
         val firstPath = "/api/v1/manga/$hid/chapters?page=1&limit=100"
         val first = ComixWebView.apiGet(client, baseUrl, webViewUserAgent, firstPath)
             .parseAs<ComixChapterListDto>()
@@ -530,16 +542,15 @@ abstract class Comix :
                 }
             }
         }
-        CloudflareSolverDiagnostics.record("COMIX WebView bridge chapter list OK (${items.size} items)")
         return processChapterItems(items, mangaHid = hid)
     }
 
-    override fun chapterListRequest(manga: SManga): Request {
+    private fun chapterListRequest(manga: SManga): Request {
         val hid = manga.url
-        return GET("$apiBaseUrl/manga/$hid/chapters?page=1&limit=100", apiHeaders)
+        return Request.Builder().url("$apiBaseUrl/manga/$hid/chapters?page=1&limit=100").headers(apiHeaders).get().build()
     }
 
-    override fun chapterListParse(response: Response): List<SChapter> {
+    private fun chapterListParse(response: Response): List<SChapter> {
         val data = response.parseAs<ComixChapterListDto>()
         val items = data.items.toMutableList()
         val hid = response.request.url.encodedPath
@@ -560,7 +571,7 @@ abstract class Comix :
                     val futures = pages.map { page ->
                         pool.submit(
                             Callable {
-                                val nextReq = GET("$apiBaseUrl/manga/$hid/chapters?page=$page&limit=100", apiHeaders)
+                                val nextReq = Request.Builder().url("$apiBaseUrl/manga/$hid/chapters?page=$page&limit=100").headers(apiHeaders).get().build()
                                 client.newCall(nextReq).execute().use { nextResp ->
                                     nextResp.parseAs<ComixChapterListDto>().items
                                 }
@@ -597,7 +608,7 @@ abstract class Comix :
         if (scanlatorPref.isNotBlank()) {
             chapters = chapters.filter { ch ->
                 scanlatorPref.split(",").any { s ->
-                    ch.scanlator?.contains(s.trim(), ignoreCase = true) == true
+                    ch.scanlators.any { it.contains(s.trim(), ignoreCase = true) }
                 }
             }
         }
@@ -625,7 +636,7 @@ abstract class Comix :
         if (scanlatorPref.isNotBlank()) {
             chapters = chapters.filter { ch ->
                 scanlatorPref.split(",").any { s ->
-                    ch.scanlator?.contains(s.trim(), ignoreCase = true) == true
+                    ch.scanlators.any { it.contains(s.trim(), ignoreCase = true) }
                 }
             }
         }
@@ -636,12 +647,10 @@ abstract class Comix :
     /** Page list via the WebView bridge (tolerant of both payload shapes the site's client emits). */
     private fun webViewPageList(chapter: SChapter): List<Page> {
         val chapterId = chapter.url
-        CloudflareSolverDiagnostics.record("COMIX native page list failed → WebView bridge (chapter=$chapterId)")
         val payload = ComixWebView.apiGet(client, baseUrl, webViewUserAgent, "/api/v1/chapters/$chapterId")
         val container = runCatching { payload.parseAs<ComixChapterPagesDto>().pages }
             .getOrElse { payload.parseAs<WebViewPagesResult>().pages }
             ?: throw IOException("Comix WebView bridge returned no page container")
-        CloudflareSolverDiagnostics.record("COMIX WebView bridge page list OK (${container.items.size} pages)")
         return buildPageList(container)
     }
 
@@ -663,34 +672,32 @@ abstract class Comix :
 
     // =============================== Pages ===============================
 
-    override fun pageListRequest(chapter: SChapter): Request {
+    private fun pageListRequest(chapter: SChapter): Request {
         val chapterId = chapter.url
-        return GET("$apiBaseUrl/chapters/$chapterId", apiHeaders)
+        return Request.Builder().url("$apiBaseUrl/chapters/$chapterId").headers(apiHeaders).get().build()
     }
 
-    override fun fetchPageList(chapter: SChapter): Observable<List<Page>> = Observable.fromCallable {
-        client.newCall(pageListRequest(chapter)).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            pageListParse(resp)
+    override suspend fun getPageList(chapter: SChapter): List<Page> = withContext(Dispatchers.IO) {
+        try {
+            client.newCall(pageListRequest(chapter)).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                pageListParse(resp)
+            }
+        } catch (error: Exception) {
+            try {
+                teePageList(chapter)
+            } catch (teeError: Exception) {
+                try {
+                    webViewPageList(chapter)
+                } catch (bridgeError: Exception) {
+                    throw IOException(
+                        "${error.message} (page-tee: ${teeError.message}; WebView bridge: ${bridgeError.message})",
+                        bridgeError,
+                    )
+                }
+            }
         }
     }
-        .subscribeOn(Schedulers.io())
-        .onErrorResumeNext { error ->
-            Observable.fromCallable { teePageList(chapter) }
-                .subscribeOn(Schedulers.io())
-                .onErrorResumeNext { teeError ->
-                    Observable.fromCallable { webViewPageList(chapter) }
-                        .subscribeOn(Schedulers.io())
-                        .onErrorResumeNext { bridgeError ->
-                            Observable.error<List<Page>>(
-                                IOException(
-                                    "${error.message} (page-tee: ${teeError.message}; WebView bridge: ${bridgeError.message})",
-                                    bridgeError,
-                                ),
-                            )
-                        }
-                }
-        }
 
     /**
      * Page list via the real-page tee: the reader page's own SPA fires the
@@ -702,7 +709,6 @@ abstract class Comix :
         val chapterId = chapter.url
         val (mangaHid, chapterSlug) = lookupChapterRoute(chapterId)
             ?: throw IOException("page-tee has no chapter route — refresh the chapter list once")
-        CloudflareSolverDiagnostics.record("COMIX native page list failed → page-tee (chapter=$chapterId, slug=$chapterSlug)")
         val pattern = "/api/v1/chapters/$chapterId(\\?|$)"
         val target = readerTemplate?.let { template -> baseUrl + template.replace("{hid}", mangaHid).replace("{slug}", chapterSlug) }
         val payload: String = if (target != null) {
@@ -725,7 +731,6 @@ abstract class Comix :
         val container = runCatching { payload.parseAs<ComixChapterPagesDto>().pages }
             .getOrElse { payload.parseAs<WebViewPagesResult>().pages }
             ?: throw IOException("page-tee returned no page container")
-        CloudflareSolverDiagnostics.record("COMIX page-tee page list OK (${container.items.size} pages)")
         return buildPageList(container)
     }
 
@@ -735,7 +740,7 @@ abstract class Comix :
         return "$baseUrl/title/${chapter.url}"
     }
 
-    override fun pageListParse(response: Response): List<Page> {
+    private fun pageListParse(response: Response): List<Page> {
         val data = response.parseAs<ComixChapterPagesDto>()
         return buildPageList(data.pages)
     }
@@ -762,16 +767,14 @@ abstract class Comix :
         }
     }
 
-    override fun imageRequest(page: Page): Request {
-        val imageUrl = page.imageUrl ?: return super.imageRequest(page)
+    override fun getImageRequest(page: Page): Request {
+        val imageUrl = page.imageUrl ?: return super.getImageRequest(page)
         val requestHeaders = headersBuilder()
             .removeAll("Origin")
             .removeAll("Referer")
             .build()
-        return GET(imageUrl.substringBefore('#'), requestHeaders)
+        return Request.Builder().url(imageUrl.substringBefore('#')).headers(requestHeaders).get().build()
     }
-
-    override fun imageUrlParse(response: Response): String = throw UnsupportedOperationException()
 
     private fun mangaListRequest(
         page: Int,
@@ -804,7 +807,7 @@ abstract class Comix :
             }
             .build()
 
-        return GET(url, apiHeaders)
+        return Request.Builder().url(url).headers(apiHeaders).get().build()
     }
 
     private fun mangaListParse(response: Response): MangasPage {
@@ -818,7 +821,7 @@ abstract class Comix :
     // Filters
     // ========================================================================
 
-    override fun getFilterList(): FilterList = FilterList(
+    override fun getFilterList(data: JsonElement?): FilterList = FilterList(
         SortFilter(),
         TypeFilter(),
         StatusFilter(),
@@ -1399,7 +1402,7 @@ abstract class Comix :
     private fun ComixMangaListItemDto.toSManga(): SManga = SManga.create().apply {
         url = hid
         title = this@toSManga.title
-        thumbnail_url = poster?.large ?: poster?.medium
+        thumbnailUrl = poster?.large ?: poster?.medium
     }
 
     private fun ComixMangaDetailDto.toSManga(): SManga {
@@ -1422,7 +1425,6 @@ abstract class Comix :
             }
         }.distinct()
             .filterNot { it.lowercase() in blockedGenres }
-            .joinToString(", ")
 
         // Build score stars
         val hasScore = ratedAvg != null && ratedCount != null && ratedCount > 0
@@ -1501,17 +1503,17 @@ abstract class Comix :
             title = this@toSManga.title
             author = authors.joinToString(", ") { it.title }.ifBlank { null }
             artist = artists.joinToString(", ") { it.title }.ifBlank { null }
-            genre = genreChips.ifBlank { null }
+            genres = genreChips
             description = desc.ifBlank { synopsis }
             status = when (this@toSManga.status) {
-                "releasing" -> SManga.ONGOING
-                "finished" -> SManga.COMPLETED
-                "cancelled" -> SManga.CANCELLED
-                "on_hiatus" -> SManga.ON_HIATUS
-                "discontinued" -> SManga.CANCELLED
-                else -> SManga.UNKNOWN
+                "releasing" -> SManga.Status.ONGOING
+                "finished" -> SManga.Status.COMPLETED
+                "cancelled" -> SManga.Status.CANCELLED
+                "on_hiatus" -> SManga.Status.ON_HIATUS
+                "discontinued" -> SManga.Status.CANCELLED
+                else -> SManga.Status.UNKNOWN
             }
-            thumbnail_url = poster?.large ?: poster?.medium
+            thumbnailUrl = poster?.large ?: poster?.medium
             initialized = true
         }
     }
@@ -1558,9 +1560,9 @@ abstract class Comix :
                 }
                 if (isEmpty()) append("Chapter ${chNum ?: id}")
             }
-            chapter_number = chNum ?: -1f
-            date_upload = parseRelativeDate(createdAtFormatted)
-            scanlator = group?.name
+            number = chNum?.toDouble() ?: Double.NaN
+            dateUpload = parseRelativeDate(createdAtFormatted)
+            scanlators = listOfNotNull(group?.name)
             // The page-tee needs the site's own route to this chapter: the
             // chapter slug from the DTO plus the manga hid. lib 1.4's model
             // carries no per-chapter memo, so the route map lives in the

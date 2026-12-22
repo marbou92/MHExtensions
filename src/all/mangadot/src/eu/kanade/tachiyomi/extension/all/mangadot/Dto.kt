@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.extension.all.mangadot
 
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.parseAs
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -77,7 +77,7 @@ class BrowseManga(
         url = id.toString()
         title = this@BrowseManga.title
 
-        thumbnail_url = if (isAdult && hideAdultCovers) {
+        thumbnailUrl = if (isAdult && hideAdultCovers) {
             "https://fakeimg.cnbattle.com/400x600/?text=NSFW"
         } else {
             photo?.let {
@@ -199,7 +199,7 @@ class Manga(
     fun toSManga(baseUrl: String, showTags: Boolean = true, extraVolumeCount: Int? = null) = SManga.create().apply {
         url = id.toString()
         title = this@Manga.title
-        thumbnail_url = photo?.let {
+        thumbnailUrl = photo?.let {
             if (it.startsWith("/")) {
                 baseUrl + it
             } else if (it.startsWith("http")) {
@@ -214,7 +214,7 @@ class Manga(
         artist = artists?.let { it ->
             runCatching { it.parseAs<List<String>>().joinToString() }.getOrNull()?.let { "\u200B\u200B$it" }
         }
-        genre = buildList {
+        genres = buildList {
             when (this@Manga.origin) {
                 "JP" -> add("Manga")
                 "KR" -> add("Manhwa")
@@ -228,14 +228,14 @@ class Manga(
                     .sortedBy { it.lowercase() }
                     .forEach { add(it) }
             }
-        }.joinToString()
+        }
         status = when {
-            "One Shot" in this@Manga.genres -> SManga.COMPLETED
-            this@Manga.hiatus == "Yes" -> SManga.ON_HIATUS
+            "One Shot" in this@Manga.genres -> SManga.Status.COMPLETED
+            this@Manga.hiatus == "Yes" -> SManga.Status.ON_HIATUS
             else -> when (this@Manga.status?.lowercase()) {
-                "ongoing" -> SManga.ONGOING
-                "completed" -> SManga.COMPLETED
-                else -> SManga.UNKNOWN
+                "ongoing" -> SManga.Status.ONGOING
+                "completed" -> SManga.Status.COMPLETED
+                else -> SManga.Status.UNKNOWN
             }
         }
         description = buildString {

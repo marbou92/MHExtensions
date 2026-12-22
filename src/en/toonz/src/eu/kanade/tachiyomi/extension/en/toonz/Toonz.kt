@@ -4,31 +4,31 @@ import android.content.SharedPreferences
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
-import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.network.asObservableSuccess
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.online.HttpSource
-import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
+import keiyoushi.network.call
+import keiyoushi.network.get
 import keiyoushi.network.rateLimit
+import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
 import kotlinx.serialization.Serializable
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import rx.Observable
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -36,54 +36,44 @@ import java.util.concurrent.TimeUnit
 
 @Source
 abstract class Toonz :
-    HttpSource(),
+    KeiSource(),
     ConfigurableSource {
-
-    override val supportsLatest = true
 
     private val preferences: SharedPreferences by getPreferencesLazy()
 
-    override val client: OkHttpClient = network.client.newBuilder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .rateLimit(3)
-        .build()
+    override fun OkHttpClient.Builder.configureClient() = apply {
+        connectTimeout(30, TimeUnit.SECONDS)
+        readTimeout(60, TimeUnit.SECONDS)
+        rateLimit(3)
+    }
 
     // No forced UA: a stored clearance is bound to the UA that solved it.
-    override fun headersBuilder() = super.headersBuilder()
-        .removeAll("User-Agent")
-        .set("Referer", "$baseUrl/")
+    override fun Headers.Builder.configureHeaders() = apply {
+        removeAll("User-Agent")
+    }
 
-    /** Series page path of the entry currently being processed, used to
-     * build chapter and deeplink URLs (the chapters API has no series slug). */
-    private var currentSeriesPath: String = ""
+    override fun getFilterList(data: kotlinx.serialization.json.JsonElement?): FilterList = FilterList(SortSelect())
 
     // ========================= Popular & Latest ==========================
 
-    override fun popularMangaRequest(page: Int) = browseRequest(page, "popular")
+    override suspend fun getPopularMangaList(page: Int): MangasPage = browse(page, "popular")
 
-    override fun popularMangaParse(response: Response) = browseParse(response)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = browse(page, "latest")
 
-    override fun latestUpdatesRequest(page: Int) = browseRequest(page, "latest")
-
-    override fun latestUpdatesParse(response: Response) = browseParse(response)
-
-    private fun browseRequest(page: Int, sort: String): Request = GET("$baseUrl/${catalogPref()}/browse?sort=$sort&page=$page", headers)
-
-    private fun browseParse(response: Response): MangasPage {
-        val document = response.asJsoup()
-        val section = response.request.url.pathSegments.firstOrNull() ?: "manhwa"
+    private suspend fun browse(page: Int, sort: String): MangasPage {
+        val section = catalogPref()
+        val document = client.get("$baseUrl/$section/browse?sort=$sort&page=$page", Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("a.block[href^=/$section/]")
             .mapNotNull { a ->
                 val href = a.attr("href")
                 if (!SERIES_PATH.matches(href)) return@mapNotNull null
-                SManga.create().apply {
-                    url = href
+                SManga(
+                    url = href,
                     title = a.selectFirst("img")?.attr("alt")?.trim().orEmpty()
-                        .ifBlank { href.substringAfterLast('/').replace('-', ' ') }
-                    thumbnail_url = a.selectFirst("img")?.attr("abs:src")
-                        ?.takeIf { it.contains("/uploads/covers/") }
-                }
+                        .ifBlank { href.substringAfterLast('/').replace('-', ' ') },
+                    thumbnailUrl = a.selectFirst("img")?.attr("abs:src")
+                        ?.takeIf { it.contains("/uploads/covers/") },
+                )
             }
             .distinctBy { it.url }
 
@@ -122,12 +112,12 @@ abstract class Toonz :
             val cover = Regex("\"src\":\"/uploads/covers/([^\"]+)\"")
                 .find(card)?.groupValues?.get(1)
 
-            SManga.create().apply {
+            SManga(
                 // Absolute url: adult entries live on toonx.to under /adult/.
-                url = "https://toonx.to/adult/$slug#${match.groupValues[1]}"
-                this.title = htmlUnescape(title).trim()
-                thumbnail_url = cover?.let { "https://toonx.to/uploads/$it" }
-            }
+                url = "https://toonx.to/adult/$slug#${match.groupValues[1]}",
+                title = htmlUnescape(title).trim(),
+                thumbnailUrl = cover?.let { "https://toonx.to/uploads/$it" },
+            )
         }.distinctBy { it.url }
 
         return MangasPage(mangas, mangas.size >= 12)
@@ -137,28 +127,19 @@ abstract class Toonz :
 
     // ============================== Search ===============================
 
-    override fun fetchSearchManga(page: Int, query: String, filters: FilterList): Observable<MangasPage> {
-        if (query.startsWith("https://")) {
-            return deeplinkHandler(query)
-        }
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         if (query.isNotBlank()) {
-            return client.newCall(GET("$baseUrl/api/search?q=${query.trim()}", headers))
-                .asObservableSuccess()
-                .map { it.parseAs<SearchResponse>().toMangasPage() }
+            return client.get("$baseUrl/api/search?q=${query.trim()}", Fetch.XHR)
+                .parseAs<SearchResponse>().toMangasPage()
         }
-        return super.fetchSearchManga(page, query, filters)
+        return browse(page, filters.firstInstanceOrNull<SortSelect>()?.selected ?: "popular")
     }
 
-    override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request = browseRequest(page, filters.firstInstanceOrNull<SortSelect>()?.selected ?: "popular")
-
-    override fun searchMangaParse(response: Response) = browseParse(response)
-
-    private fun deeplinkHandler(query: String): Observable<MangasPage> {
-        val path = query.toHttpUrl().encodedPath
-        if (!SERIES_PATH.matches(path)) return Observable.just(MangasPage(emptyList(), false))
-        return client.newCall(GET("$baseUrl$path", headers))
-            .asObservableSuccess()
-            .map { MangasPage(listOf(mangaDetailsParse(it)), false) }
+    override suspend fun getMangaByUrl(url: okhttp3.HttpUrl): SManga? {
+        val path = url.encodedPath
+        if (!SERIES_PATH.matches(path)) return null
+        val document = client.get("$baseUrl$path", Fetch.DOCUMENT).asJsoup()
+        return parseDetails(document, document.location().toHttpUrl().encodedPath)
     }
 
     // ============================== Details ==============================
@@ -166,10 +147,12 @@ abstract class Toonz :
     /** Series urls may be absolute (adult entries live on toonx.to). */
     private fun seriesUrl(seriesPath: String): String = if (seriesPath.startsWith("http")) seriesPath else "$baseUrl$seriesPath"
 
-    override fun mangaDetailsRequest(manga: SManga): Request = GET(seriesUrl(manga.url.substringBefore('#')), headers)
+    private suspend fun fetchDetails(manga: SManga): SManga {
+        val document = client.get(seriesUrl(manga.url.substringBefore('#')), Fetch.DOCUMENT).asJsoup()
+        return parseDetails(document, document.location().toHttpUrl().encodedPath)
+    }
 
-    override fun mangaDetailsParse(response: Response): SManga {
-        val document = response.asJsoup()
+    private fun parseDetails(document: Document, path: String): SManga {
         val rawHtml = document.outerHtml()
 
         val ldJson = document.select("script[type=application/ld+json]")
@@ -262,34 +245,41 @@ abstract class Toonz :
         }.trim()
 
         val status = when (statusText?.lowercase(Locale.ROOT)) {
-            "ongoing", "releasing" -> SManga.ONGOING
-            "completed", "finished" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled", "canceled", "discontinued" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing", "releasing" -> SManga.Status.ONGOING
+            "completed", "finished" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled", "canceled", "discontinued" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
 
-        val path = response.request.url.encodedPath
-
-        return SManga.create().apply {
-            url = if (comicId != null) "$path#$comicId" else path
-            this.title = title
-            author = author
-            artist = null
-            genre = genres.joinToString(", ").ifBlank { null }
-            this.status = status
-            thumbnail_url = cover
-            description = desc.ifBlank { null }
-            initialized = true
-        }
+        return SManga(
+            url = if (comicId != null) "$path#$comicId" else path,
+            title = title,
+            author = author,
+            artist = null,
+            genres = genres,
+            status = status,
+            thumbnailUrl = cover,
+            description = desc.ifBlank { null },
+        )
     }
+
+    override suspend fun getMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): SMangaUpdate = SMangaUpdate(
+        manga = { if (fetchDetails) fetchDetails(manga) else manga },
+        chapters = { if (fetchChapters) fetchChapterList(manga) else chapters },
+    )
 
     override fun getMangaUrl(manga: SManga): String = seriesUrl(manga.url.substringBefore('#'))
 
     // ============================= Chapters ==============================
 
-    override fun chapterListRequest(manga: SManga): Request {
-        currentSeriesPath = manga.url.substringBefore('#')
+    private suspend fun fetchChapterList(manga: SManga): List<SChapter> {
+        val seriesPath = manga.url.substringBefore('#')
         // The chapters API needs the numeric comic id. NEVER depend on
         // mangaDetailsParse having run first: on the very first open from
         // Browse the url is a bare path (Mihon does not copy the details url
@@ -299,44 +289,34 @@ abstract class Toonz :
         // itself whenever the fragment is missing.
         val fragment = manga.url.substringAfter('#', "")
         val comicId = fragment.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
-            ?: resolveComicId(currentSeriesPath)
+            ?: resolveComicId(seriesPath)
             ?: throw Exception("Could not resolve the series id — open the manga details once and try again")
         // Both hosts share the same chapters API path.
-        val apiHost = if (currentSeriesPath.startsWith("http")) {
-            "https://" + currentSeriesPath.removePrefix("https://").substringBefore('/')
+        val apiHost = if (seriesPath.startsWith("http")) {
+            "https://" + seriesPath.removePrefix("https://").substringBefore('/')
         } else {
             baseUrl
         }
-        return GET("$apiHost/api/comics/$comicId/chapters", headers)
+        val data = client.get("$apiHost/api/comics/$comicId/chapters", Fetch.XHR).parseAs<ChaptersResponse>()
+        return data.chapters.map { dto ->
+            // The slug IS the page segment ("chapter-12", "chapter-15.01") -
+            // the reader page lives at {series}/{slug}. The old
+            // "$seriesPath/chapter/{slug}" produced /chapter/chapter-12,
+            // which 404s on the site and killed every page fetch.
+            SChapter(
+                url = "$seriesPath/${dto.slug}",
+                name = buildChapterName(dto),
+                number = dto.chapterNumber.toDoubleOrNull(),
+                dateUpload = dto.date?.parseDate() ?: 0L,
+            )
+        }
     }
 
-    private fun resolveComicId(seriesPath: String): String? {
-        val seriesResponse = client.newCall(GET(seriesUrl(seriesPath), headers)).execute()
-        return seriesResponse.use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val document = resp.asJsoup()
+    private suspend fun resolveComicId(seriesPath: String): String? {
+        val document = client.get(seriesUrl(seriesPath), Fetch.DOCUMENT).asJsoup()
+        run {
             document.selectFirst("[data-comic-id]")?.attr("data-comic-id")
                 ?: Regex(""""comicId":(\d+),""").find(document.outerHtml())?.groupValues?.get(1)
-        }
-    }
-
-    override fun chapterListParse(response: Response): List<SChapter> {
-        val seriesPath = currentSeriesPath
-        if (seriesPath.isBlank()) {
-            throw Exception("Open the manga details once to refresh this entry")
-        }
-        val data = response.parseAs<ChaptersResponse>()
-        return data.chapters.map { dto ->
-            SChapter.create().apply {
-                // The slug IS the page segment ("chapter-12", "chapter-15.01") -
-                // the reader page lives at {series}/{slug}. The old
-                // "$seriesPath/chapter/{slug}" produced /chapter/chapter-12,
-                // which 404s on the site and killed every page fetch.
-                url = "$seriesPath/${dto.slug}"
-                name = buildChapterName(dto)
-                chapter_number = dto.chapterNumber.toFloatOrNull() ?: 0f
-                date_upload = dto.date?.parseDate() ?: 0L
-            }
         }
     }
 
@@ -354,11 +334,11 @@ abstract class Toonz :
     // from the embedded tags, then binary-probe how far the file sequence
     // actually goes (~10 HEAD requests per chapter, not one per page).
 
-    override fun pageListRequest(chapter: SChapter): Request = if (chapter.url.startsWith("http")) GET(chapter.url, headers) else GET("$baseUrl${chapter.url}", headers)
-
-    override fun pageListParse(response: Response): List<Page> {
-        val raw = response.body.string()
-        val document = raw.asJsoup(response.request.url.toString())
+    override suspend fun getPageList(chapter: SChapter): List<Page> {
+        val chapterUrl = if (chapter.url.startsWith("http")) chapter.url else "$baseUrl${chapter.url}"
+        val response = client.get(chapterUrl, Fetch.DOCUMENT)
+        val raw = response.use { it.body.string() }
+        val document = raw.asJsoup(chapterUrl)
 
         val embedded = (
             document.select("img[src^=/uploads/chapters/]").map { it.attr("src") } +
@@ -380,7 +360,7 @@ abstract class Toonz :
         }
 
         val harvested = if (embedded.isEmpty() && scanned.isEmpty()) {
-            ToonzWebViewHarvest.runWebViewPages(response.request.url.toString())
+            ToonzWebViewHarvest.runWebViewPages(chapterUrl)
         } else {
             emptyList()
         }
@@ -399,14 +379,13 @@ abstract class Toonz :
 
         fun pageUrl(n: Int): String = "$prefix${n.toString().padStart(width, '0')}.$ext"
 
-        fun exists(n: Int): Boolean = runCatching {
-            // The network layer ships no HEAD helper - build the probe manually.
+        suspend fun exists(n: Int): Boolean = runCatching {
             val request = Request.Builder()
                 .url(pageUrl(n))
                 .headers(headers)
                 .head()
                 .build()
-            client.newCall(request).execute().use { it.isSuccessful }
+            client.call(request).use { it.isSuccessful }
         }.getOrDefault(false)
 
         // Exponential probe for the first missing index, then binary descent.
@@ -431,11 +410,9 @@ abstract class Toonz :
             }
         }
 
-        val pageOrigin = response.request.url.let { "${it.scheme}://${it.host}" }
+        val pageOrigin = chapterUrl.toHttpUrl().let { "${it.scheme}://${it.host}" }
         return (1..last).mapIndexed { index, _ -> Page(index, imageUrl = "$pageOrigin${pageUrl(index + 1)}") }
     }
-
-    override fun imageUrlParse(response: Response): String = throw UnsupportedOperationException()
 
     // ============================ Preferences ============================
 
@@ -519,12 +496,12 @@ internal class SearchResponse(
 ) {
     fun toMangasPage() = MangasPage(
         mangas = results.map { r ->
-            SManga.create().apply {
-                url = "/${r.type}/${r.slug}"
-                title = r.title
-                thumbnail_url = r.coverThumb?.let { "https://toonz.to/uploads/$it" }
-                author = r.authors?.joinToString(", ")?.ifBlank { null }
-            }
+            SManga(
+                url = "/${r.type}/${r.slug}",
+                title = r.title,
+                thumbnailUrl = r.coverThumb?.let { "https://toonz.to/uploads/$it" },
+                author = r.authors?.joinToString(", ")?.ifBlank { null },
+            )
         },
         hasNextPage = false,
     )

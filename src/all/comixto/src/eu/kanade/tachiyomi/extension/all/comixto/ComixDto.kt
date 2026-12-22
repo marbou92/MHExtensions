@@ -4,13 +4,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
 @Serializable
-data class ComixMangaListDto(
+class ComixMangaListDto(
     val items: List<ComixMangaListItemDto> = emptyList(),
     val meta: ComixMetaDto? = null,
 )
 
 @Serializable
-data class ComixMetaDto(
+class ComixMetaDto(
     val total: Long? = null,
     val perPage: Int? = null,
     val page: Int? = null,
@@ -20,7 +20,7 @@ data class ComixMetaDto(
 )
 
 @Serializable
-data class ComixMangaListItemDto(
+class ComixMangaListItemDto(
     val id: Long,
     val hid: String,
     val title: String,
@@ -37,13 +37,13 @@ data class ComixMangaListItemDto(
 )
 
 @Serializable
-data class ComixPosterDto(
+class ComixPosterDto(
     val medium: String? = null,
     val large: String? = null,
 )
 
 @Serializable
-data class ComixMangaDetailDto(
+class ComixMangaDetailDto(
     val id: Long,
     val hid: String,
     val title: String,
@@ -71,20 +71,20 @@ data class ComixMangaDetailDto(
 )
 
 @Serializable
-data class ComixTagDto(
+class ComixTagDto(
     val id: Long,
     val title: String,
     val slug: String,
 )
 
 @Serializable
-data class ComixChapterListDto(
+class ComixChapterListDto(
     val items: List<ComixChapterDto> = emptyList(),
     val meta: ComixMetaDto? = null,
 )
 
 @Serializable
-data class ComixChapterDto(
+class ComixChapterDto(
     val id: Long,
     val mangaId: Long? = null,
     val number: Float? = null,
@@ -100,13 +100,13 @@ data class ComixChapterDto(
 )
 
 @Serializable
-data class ComixGroupDto(
+class ComixGroupDto(
     val id: Long,
     val name: String,
 )
 
 @Serializable
-data class ComixChapterPagesDto(
+class ComixChapterPagesDto(
     val id: Long,
     val mangaId: Long? = null,
     val number: Float? = null,
@@ -119,13 +119,13 @@ data class ComixChapterPagesDto(
 )
 
 @Serializable
-data class ComixPagesContainerDto(
+class ComixPagesContainerDto(
     val baseUrl: String? = null,
     val items: List<ComixPageDto> = emptyList(),
 )
 
 @Serializable
-data class ComixPageDto(
+class ComixPageDto(
     val width: Int? = null,
     val height: Int? = null,
     val s: Int? = null,
@@ -133,6 +133,6 @@ data class ComixPageDto(
 )
 
 @Serializable
-data class ComixEncryptedDto(
+class ComixEncryptedDto(
     val e: String,
 )

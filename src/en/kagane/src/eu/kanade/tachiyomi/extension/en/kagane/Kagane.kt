@@ -9,22 +9,20 @@ import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
-import keiyoushi.cloudflare.isCloudflareChallenge
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferences
-import keiyoushi.utils.getStringSafe
-import keiyoushi.utils.getStringSetSafe
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.string
 import keiyoushi.utils.toJsonElement
@@ -214,6 +212,14 @@ abstract class Kagane :
         return chain.proceed(request)
     }
 
+    // Skips the token refresh on a real Cloudflare challenge page; the
+    // app's interceptor owns solving those.
+    private fun Response.isCloudflareChallenge(): Boolean =
+        header("cf-mitigated") == "challenge" ||
+            ((code == 403 || code == 503) &&
+                runCatching { peekBody(4096).string() }.getOrNull()
+                    ?.contains("challenge-platform") == true)
+
     // Cloudflare challenge detection uses the strict core implementation
     // (keiyoushi.cloudflare.isCloudflareChallenge): cf-mitigated, or 403/503
     // from Cloudflare with challenge-page BODY markers. Kagane's own API
@@ -265,7 +271,7 @@ abstract class Kagane :
 
     // ============================== Popular ===============================
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getSearchMangaList(
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getSearchMangaList(
         page,
         "",
         FilterList(
@@ -278,7 +284,7 @@ abstract class Kagane :
 
     // =============================== Latest ===============================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getSearchMangaList(
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getSearchMangaList(
         page,
         "",
         FilterList(
@@ -360,7 +366,7 @@ abstract class Kagane :
             if (sortParam.isNotEmpty()) addQueryParameter("sort", sortParam)
         }.build()
 
-        val response = client.post(url, body)
+        val response = client.post(url, Fetch.XHR, body)
         val dto = response.parseAs<SearchDto>()
         val mangas = dto.content.map { it.toSManga(apiUrl, showSource, sources, cleanTitle) }
         return MangasPage(mangas, hasNextPage = dto.hasNextPage())
@@ -370,7 +376,7 @@ abstract class Kagane :
 
     private suspend fun getMangaById(seriesId: String): DetailsDto {
         val url = "$apiUrl/series/$seriesId"
-        return client.get(url).parseAs<DetailsDto>()
+        return client.get(url, Fetch.XHR).parseAs<DetailsDto>()
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
@@ -396,7 +402,7 @@ abstract class Kagane :
 
     override fun getMangaUrl(manga: SManga): String = "$mirror/series/${manga.url}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -404,19 +410,25 @@ abstract class Kagane :
     ): SMangaUpdate {
         val seriesId = manga.url
         val dto = getMangaById(seriesId)
-
-        val updatedManga = parseMangaDetails(dto).apply {
-            memo = buildMemo(dto)
-        }
         val useSourceChapterNumber = dto.format in setOf(
             "Dark Horse Comics",
             "Flame Comics",
             "MangaDex",
             "Square Enix Manga",
         )
-        val updatedChapters = parseChapterList(seriesId, useSourceChapterNumber)
 
-        return SMangaUpdate(updatedManga, updatedChapters)
+        return SMangaUpdate(
+            manga = {
+                if (fetchDetails) {
+                    parseMangaDetails(dto).apply { memo = buildMemo(dto) }
+                } else {
+                    manga
+                }
+            },
+            chapters = {
+                if (fetchChapters) parseChapterList(seriesId, useSourceChapterNumber) else chapters
+            },
+        )
     }
 
     /**
@@ -442,7 +454,7 @@ abstract class Kagane :
         ?.mapNotNull { (it as? JsonPrimitive)?.content }
         .orEmpty()
 
-    private suspend fun parseChapterList(seriesId: String, useSourceChapterNumber: Boolean): List<SChapter> = client.get("$apiUrl/series/$seriesId/books/index?fields=List")
+    private suspend fun parseChapterList(seriesId: String, useSourceChapterNumber: Boolean): List<SChapter> = client.get("$apiUrl/series/$seriesId/books/index?fields=List", Fetch.XHR)
         .parseAs<BooksIndexDto>()
         .toSChapterList(seriesId, useSourceChapterNumber, chapterTitleMode)
 
@@ -459,7 +471,7 @@ abstract class Kagane :
      * The similar list is built by searching with this series' own genres
      * and tags (match ANY), most-viewed first, excluding self and siblings.
      */
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
         val selfId = manga.url
         val results = LinkedHashMap<String, SManga>()
         val siblings = mutableSetOf<String>()
@@ -467,7 +479,7 @@ abstract class Kagane :
         // 1) Tracker siblings. Alternate editions/translations of the work.
         manga.memo["trackerId"]?.string?.let { trackerId ->
             runCatching {
-                client.get("$apiUrl/trackers/$trackerId/series")
+                client.get("$apiUrl/trackers/$trackerId/series", Fetch.XHR)
                     .parseAs<TrackerDto>()
                     .bookSeries
             }.getOrNull()?.forEach { book ->
@@ -512,7 +524,7 @@ abstract class Kagane :
                     .addQueryParameter("sort", "total_views,desc")
                     .build()
 
-                client.post(url, body)
+                client.post(url, Fetch.XHR, body)
                     .parseAs<SearchDto>()
                     .content
                     .forEach { book ->
@@ -565,10 +577,11 @@ abstract class Kagane :
             // a plain GET to the mirror root, so when the clearance cookie is
             // missing the app's CloudflareInterceptor can solve the challenge
             // there (a WebView can only navigate with GET).
-            client.get("$mirror/").close()
+            client.get("$mirror/", Fetch.DOCUMENT).close()
 
             val res = client.post(
                 "$mirror/api/integrity",
+                Fetch.XHR,
                 "".toJsonRequestBody(),
             ).parseAs<IntegrityDto>()
             integrityToken = res.token
@@ -589,7 +602,7 @@ abstract class Kagane :
 
         val headers = headers.newBuilder().add("x-integrity-token", integrityToken).build()
 
-        val response = client.post(challengeUrl.toString(), headers, challengeBody)
+        val response = client.post(challengeUrl.toString(), headers, Fetch.XHR, challengeBody)
 
         return response.parseAs<ChallengeDto>()
     }
@@ -854,7 +867,7 @@ abstract class Kagane :
         // caching an empty taxonomy for 3 days.
         val genresDeferred = async {
             runCatching {
-                client.get("$apiUrl/genres/list")
+                client.get("$apiUrl/genres/list", Fetch.XHR)
                     .parseAs<List<GenreDto>>()
                     .associate { it.id to it.genreName }
             }.getOrElse {
@@ -865,7 +878,7 @@ abstract class Kagane :
 
         val tagsDeferred = async {
             runCatching {
-                client.get("$apiUrl/tags/list")
+                client.get("$apiUrl/tags/list", Fetch.XHR)
                     .parseAs<List<TagDto>>()
                     .associate { it.tagName.lowercase() to it.id }
             }.getOrElse {
@@ -877,6 +890,7 @@ abstract class Kagane :
             runCatching {
                 client.post(
                     "$apiUrl/sources/list",
+                    Fetch.XHR,
                     buildJsonObject { put("source_types", null) }.toJsonRequestBody(),
                 )
                     .parseAs<SourcesDto>().sources
@@ -954,3 +968,9 @@ abstract class Kagane :
         return FilterList(filters)
     }
 }
+
+private fun android.content.SharedPreferences.getStringSafe(key: String, def: String): String? =
+    runCatching { getString(key, def) }.getOrNull()
+
+private fun android.content.SharedPreferences.getStringSetSafe(key: String, def: Set<String>): Set<String> =
+    runCatching { getStringSet(key, def) }.getOrNull() ?: def
