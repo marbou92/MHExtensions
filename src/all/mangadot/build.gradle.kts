@@ -24,7 +24,7 @@ val languages = listOf(
 
 keiyoushi {
     name = "MangaDot"
-    versionCode = 5
+    versionCode = 6
     contentWarning = ContentWarning.MIXED
 
     languages.forEach { langCode ->
