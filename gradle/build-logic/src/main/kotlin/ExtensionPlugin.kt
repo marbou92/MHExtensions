@@ -139,7 +139,8 @@ class ExtensionPlugin : Plugin<Project> {
         val versionNameProvider = versionCodeProvider.map { "$EXTENSION_LIB_VERSION.$it" }
 
         val libVersionCode = EXTENSION_LIB_VERSION.split(".").joinToString("") { it.padStart(2, '0') }.toInt()
-        val androidVersionCodeProvider = versionCodeProvider.map { libVersionCode * 1000 + it }
+        // Fork: *10000 keeps the delivered 1060xxx ladder monotonic for existing installs.
+        val androidVersionCodeProvider = versionCodeProvider.map { libVersionCode * 10000 + it }
 
         configureRuntimeConsumer(provider { "eu.kanade.tachiyomi.extension.$dirSuffix" })
 
