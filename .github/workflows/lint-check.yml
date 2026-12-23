@@ -41,3 +41,5 @@ jobs:
             TASKS+=(":lib-multisrc:$theme:lintRelease")
           done
           ./gradlew "${TASKS[@]}" --console=plain
+
+# rerun

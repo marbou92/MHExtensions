@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.all.manhuarmtl
 
+import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -1221,6 +1222,7 @@ internal object OcrHarvest {
  * without any visible surface; when the user reports "raw pages", this log
  * is the difference between a data-driven next round and guesswork.
  */
+@SuppressLint("KeiSharedPreferences")
 internal object OcrDiagnostics {
     private const val MAX_LINES = 60
     private const val PREFS = "manhuarmtl_ocr_diag"

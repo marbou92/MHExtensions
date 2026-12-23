@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.all.manhuarmtl
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -204,6 +205,9 @@ abstract class ManhuaRMTL :
      * process after "leave the app and come back") and rendered raw. Boxes
      * are tiny, so the last few chapters live in a private prefs file.
      */
+    // Separate prefs file on purpose: OCR boxes must not collide with or
+    // be wiped by the source preference screen.
+    @SuppressLint("KeiSharedPreferences")
     private val ocrStore by lazy {
         applicationContext.getSharedPreferences("manhuarmtl_ocr", Context.MODE_PRIVATE)
     }
