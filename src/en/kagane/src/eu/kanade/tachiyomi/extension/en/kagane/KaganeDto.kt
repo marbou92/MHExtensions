@@ -301,7 +301,7 @@ class ChapterDto(
             name = buildChapterName(chapterTitleMode)
             dateUpload = dateFormat.tryParse(createdAt)
             if (useSourceChapterNumber) {
-                this.number = number.toDouble()
+                this.number = this@Book.number.toDouble()
             }
             scanlators = listOfNotNull(
                 buildString {
