@@ -99,7 +99,7 @@ internal object ComixWebView {
             """
             (function () {
                 window.$errorBridgeName = function (error) {
-                    window.$bridgeName.post(JSON.stringify({ error: String(error && error.message ? error.message : error) }));
+                    window.$bridgeName.postMessage(JSON.stringify({ error: String(error && error.message ? error.message : error) }));
                 };
             })();
             """.trimIndent(),
@@ -132,11 +132,11 @@ internal object ComixWebView {
                         if (allowed) null else emptyResponse
                     }
 
-                    jsBridge(bridgeName) { message ->
+                    webMessageBridge(bridgeName) { message ->
                         runCatching { resolve(parseBridgeMessage(message)) }
                             .onFailure { reject(it) }
                     }
-                    jsBridge(errorBridgeName) { message ->
+                    webMessageBridge(errorBridgeName) { message ->
                         reject(IOException("Comix WebView bridge failed: $message"))
                     }
 
@@ -354,7 +354,7 @@ internal object ComixWebView {
                             await new Promise(resolve => setTimeout(resolve, $BATCH_DELAY_MS));
                         }
                     }
-                    window.$bridgeName.post(JSON.stringify({ payloads: payloads }));
+                    window.$bridgeName.postMessage(JSON.stringify({ payloads: payloads }));
                 } catch (error) {
                     window.$errorBridgeName(error);
                 }

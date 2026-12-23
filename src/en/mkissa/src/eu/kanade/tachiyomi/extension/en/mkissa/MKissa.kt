@@ -530,7 +530,7 @@ abstract class MKissa :
         //  - {kind:"aareq", url, req} → aaReq + buildId harvest
         //  - {url, req, res} (default) → chapterPages payload from the
         //    fetch/XHR hook (the primary capture path).
-        jsBridge("mhbridge") { message ->
+        webMessageBridge("mhbridge") { message ->
             runCatching {
                 val root = runCatching { Json.parseToJsonElement(message) }.getOrNull() as? JsonObject
                 when ((root?.get("kind") as? JsonPrimitive)?.content) {
@@ -1638,14 +1638,14 @@ abstract class MKissa :
                 try{
                   var u=String(url||''), r=String(req||'');
                   if(u.indexOf('aaReq')===-1 && r.indexOf('aaReq')===-1 && u.indexOf('client-crypto')===-1) return;
-                  window.mhbridge.post(JSON.stringify({kind:'aareq',url:u.slice(0,4000),req:r.slice(0,4000)}));
+                  window.mhbridge.postMessage(JSON.stringify({kind:'aareq',url:u.slice(0,4000),req:r.slice(0,4000)}));
                 }catch(e){}
               }
               function sendPair(url, req, res){
                 try{
                   res=String(res||'');
                   if(res.indexOf('chapterPages')===-1 || res.indexOf('pictureUrls')===-1) return;
-                  window.mhbridge.post(JSON.stringify({url:String(url||''),req:String(req||''),res:res.slice(0,2000000)}));
+                  window.mhbridge.postMessage(JSON.stringify({url:String(url||''),req:String(req||''),res:res.slice(0,2000000)}));
                 }catch(e){}
               }
               function isApiUrl(u){
@@ -1710,7 +1710,7 @@ abstract class MKissa :
                     callHandler:function(name){
                       try{
                         var args=Array.prototype.slice.call(arguments,1);
-                        window.mhbridge.post(JSON.stringify({kind:'flutter',name:String(name||''),payload:JSON.stringify(args)}));
+                        window.mhbridge.postMessage(JSON.stringify({kind:'flutter',name:String(name||''),payload:JSON.stringify(args)}));
                       }catch(e){}
                       return Promise.resolve(null);
                     }
@@ -1720,7 +1720,7 @@ abstract class MKissa :
                   try{
                     var d=e&&e.data;
                     if(d&&typeof d==='object'&&(d.type==='sitea-captcha-ready'||(d.token&&d.provider))){
-                      window.mhbridge.post(JSON.stringify({kind:'captcha',payload:JSON.stringify(d)}));
+                      window.mhbridge.postMessage(JSON.stringify({kind:'captcha',payload:JSON.stringify(d)}));
                     }
                   }catch(err){}
                 });
@@ -1892,7 +1892,7 @@ abstract class MKissa :
                   var t=String(scripts[i].textContent||'');
                   if(t.indexOf('chapterPages')!==-1 && t.indexOf('pictureUrls')!==-1){
                     try{
-                      window.mhbridge.post(JSON.stringify({url:location.href,req:'',res:t.slice(0,2000000)}));
+                      window.mhbridge.postMessage(JSON.stringify({url:location.href,req:'',res:t.slice(0,2000000)}));
                     }catch(e){}
                   }
                 }

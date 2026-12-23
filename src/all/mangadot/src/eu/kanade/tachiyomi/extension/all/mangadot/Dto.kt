@@ -250,7 +250,7 @@ class Manga(
                 chapterCount?.let { add("**Chapters:** $it") }
                 extraVolumeCount?.let { add("**Volumes:** $it") }
                 trackedCount?.let { add("**Tracked:** $it") }
-                contentRating?.let {
+                this@Manga.contentRating?.let {
                     add("**Content Rating:** ${it.replaceFirstChar { c -> c.uppercase() }}")
                 }
                 ratingCount?.takeIf { it > 0 }?.let { add("$it ratings") }
