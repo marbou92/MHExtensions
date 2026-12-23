@@ -651,7 +651,7 @@ abstract class ManhuaRMTL :
                     if (isNotEmpty()) append(" · ")
                     append("**Views:** $views")
                 }
-                if (manga.status != SManga.UNKNOWN) {
+                if (manga.status != SManga.Status.UNKNOWN) {
                     if (isNotEmpty()) append(" · ")
                     append("**Status:** ${formatStatus(manga.status)}")
                 }
@@ -985,7 +985,7 @@ abstract class ManhuaRMTL :
         val busted = chapterUrl.toHttpUrl().newBuilder()
             .addQueryParameter("ocrts", System.currentTimeMillis().toString())
             .build()
-        val html = client.newCall(GET(busted.toString(), headers)).execute().use { it.body.string() }
+        val html = client.newCall(Request.Builder().url(busted.toString()).headers(headers).get().build()).execute().use { it.body.string() }
         parseOcrCredentials(html)
     } catch (_: Exception) {
         null

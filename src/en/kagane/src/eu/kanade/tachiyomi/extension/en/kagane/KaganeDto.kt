@@ -258,7 +258,7 @@ class DetailsDto(
         description = desc.toString().trim()
         genres = buildList {
             this@DetailsDto.format?.takeIf { it.isNotBlank() }?.let { add(it) }
-            addAll(genres.map { it.genreName })
+            addAll(this@DetailsDto.genres.map { it.genreName })
         }
         status = this@DetailsDto.publicationStatus.toStatus()
     }
