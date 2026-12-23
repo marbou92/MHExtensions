@@ -314,10 +314,8 @@ abstract class Toonz :
 
     private suspend fun resolveComicId(seriesPath: String): String? {
         val document = client.get(seriesUrl(seriesPath), Fetch.DOCUMENT).asJsoup()
-        run {
-            document.selectFirst("[data-comic-id]")?.attr("data-comic-id")
-                ?: Regex(""""comicId":(\d+),""").find(document.outerHtml())?.groupValues?.get(1)
-        }
+        return document.selectFirst("[data-comic-id]")?.attr("data-comic-id")
+            ?: Regex(""""comicId":(\d+),""").find(document.outerHtml())?.groupValues?.get(1)
     }
 
     private fun buildChapterName(dto: ChapterDto): String = buildString {
