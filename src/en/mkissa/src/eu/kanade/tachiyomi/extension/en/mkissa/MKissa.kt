@@ -640,24 +640,13 @@ abstract class MKissa :
                             evaluateJs(SWITCH_RECAPTCHA_JS)
                         }
 
-                        // 15s and still no token: tap the widget checkbox.
-                        // The checkbox lives inside a cross-origin iframe no
-                        // page script can click. The synthetic tap enters at
-                        // the platform input layer and reaches it anyway.
+                        // 15s and still no token: show the reader so the
+                        // user can tap the widget checkbox themselves
+                        // (cross-origin iframe, no script can click it).
                         if (modalPolls >= FIRST_TAP_POLL && tapAttempts < MAX_TAP_ATTEMPTS &&
                             modalPolls % TAP_RETRY_POLL == 0
                         ) {
-                            val rect = state["rect"] as? JsonObject ?: return@evaluateJs
-                            val x = (rect["x"] as? JsonPrimitive)?.content?.toFloatOrNull() ?: return@evaluateJs
-                            val y = (rect["y"] as? JsonPrimitive)?.content?.toFloatOrNull() ?: return@evaluateJs
-                            val h = (rect["h"] as? JsonPrimitive)?.content?.toFloatOrNull() ?: 65f
-                            // Checkbox sits at the widget's left edge, mid-height
-                            // (~28-30 CSS px in, for both Turnstile and reCAPTCHA).
-                            val density = android.content.res.Resources.getSystem().displayMetrics.density
-                            dispatchTap(
-                                (x + CHECKBOX_OFFSET_X) * density,
-                                (y + h / 2f) * density,
-                            )
+                            showToUser()
                             tapAttempts++
                         }
                     } else {
